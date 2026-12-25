@@ -15,6 +15,7 @@ import 'ss_player_frame.dart';
 import 'ss_player_overlay.dart';
 import 'ss_player_recovery.dart';
 import 'ss_player_unstick.dart';
+import 'ss_player_unstick_of.dart';
 import 'ss_player_timeline.dart';
 import 'ss_reopen_memory.dart';
 import 'ss_position_reporter.dart';
@@ -394,9 +395,6 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
       _recovery.failed();
       _fail(widget.strings.playerError(err));
     });
-    _player!.stream.buffering.listen((buffering) {
-      if (mounted) widget.onBufferingChanged?.call(buffering);
-    });
     _player!.stream.width.listen((w) {
       if (w != null && w > 0 && _noVideoFrames && mounted) {
         setState(() => _noVideoFrames = false);
@@ -417,9 +415,8 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     if (mounted) setState(() {});
   }
 
-  /// The unstick of [player], for a local stream when the app wants one:
-  /// armed at the first frame, it opens the stream again where the player
-  /// is ([_reopenAt]).
+  /// The unstick of [player], for a local stream when the app wants one: it
+  /// opens the stream again ([_reopenAt]) and says when the film stands.
   SsPlayerUnstick? _unstickFor(
     String url,
     Player player,
@@ -428,32 +425,26 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     SsPlayerTimeline timeline,
   ) {
     final after = widget.unstickAfter;
-    final platform = player.platform;
-    if (after == null || !_isLocalStream(url) || platform is! NativePlayer) {
-      return null;
-    }
-    final unstick = SsPlayerUnstick(
+    if (after == null || !_isLocalStream(url)) return null;
+    bool isMine() => mounted && identical(player, _player);
+    return ssUnstickOf(
+      player,
+      video,
       after: after,
-      read: () => ssReadPlayerMotion(
-        (name) => platform.getProperty(name, waitForInitialization: false),
-      ),
-      onStuck: () {
-        if (!mounted || !identical(player, _player)) return;
-        watch?.unstuck();
-        // Where the player is or, while it gets there, where it goes.
-        unawaited(_reopenAt(timeline.position));
+      onStuck: (target) {
+        if (!isMine()) return;
+        // Where it was asked or, for none, where the player is or goes.
+        final to = target ?? timeline.position;
+        watch?.unstuck(to);
+        unawaited(_reopenAt(to));
+      },
+      onLoading: (loading) {
+        if (isMine()) _controls.stands(loading);
       },
       onGoing: () {
-        if (mounted && identical(player, _player)) watch?.going();
+        if (isMine()) watch?.going();
       },
     );
-    unawaited(
-      video.waitUntilFirstFrameRendered.then(
-        (_) => unstick.arm(),
-        onError: (Object _) {},
-      ),
-    );
-    return unstick;
   }
 
   /// Disposes the current player, through its [SsPlayerWatch] if any.
@@ -491,6 +482,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     final start = widget.initialPosition;
     await player.open(Media(url, start: start > Duration.zero ? start : null));
     watch?.opened();
+    if (mounted && identical(player, _player)) _unstick?.watch();
   }
 
   /// Opens the stream again at [target], keeping the chosen tracks.
@@ -511,6 +503,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     ), reopening: timeline.isReopening);
     // open() stops the player first: its zeros are not a point it was at.
     final reopen = timeline.reopen(target);
+    _unstick?.reopened();
     try {
       await player.open(Media(widget.streamUrl, start: target), play: play);
     } on AssertionError {
@@ -640,6 +633,10 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
         selectedExtraSubtitleId: widget.selectedExtraSubtitleId,
         appWait: widget.appWait,
         onReopenAt: widget.streamUrl.startsWith('file://') ? null : _reopenAt,
+        onSought: (target) => _unstick?.sought(target),
+        onBuffering: (buffering) {
+          if (mounted) widget.onBufferingChanged?.call(buffering);
+        },
         onSeek: widget.onSeek,
         onPlayPause: widget.onPlayPause,
         onSubtitleChosen: (choice) => unawaited(_chooseSubtitle(choice)),

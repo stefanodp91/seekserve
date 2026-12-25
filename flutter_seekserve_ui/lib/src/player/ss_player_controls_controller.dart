@@ -23,6 +23,8 @@ class SsPlayerControlsConfig {
     this.selectedExtraSubtitleId,
     this.appWait,
     this.onReopenAt,
+    this.onSought,
+    this.onBuffering,
     this.onSeek,
     this.onPlayPause,
     this.onSubtitleChosen,
@@ -41,6 +43,13 @@ class SsPlayerControlsConfig {
   /// Opens the stream again at a position: for a jump while playback waits
   /// for data, which a plain seek could not interrupt. Null for a file.
   final Future<void> Function(Duration target)? onReopenAt;
+
+  /// The player has a plain seek to a position: it may still queue behind a
+  /// read ([SsPlayerUnstick.sought]).
+  final void Function(Duration target)? onSought;
+
+  /// The film loads, or no longer: the player says so, or it [stands].
+  final void Function(bool buffering)? onBuffering;
   final void Function(Duration position)? onSeek;
   final void Function({required bool isPlaying})? onPlayPause;
   final void Function(SsSubtitleChoice choice)? onSubtitleChosen;
@@ -61,6 +70,8 @@ class SsPlayerControlsController implements SsPlayerControls {
   SsPlayerTimeline? _timeline;
   SsSubtitleHostController? _host;
   final _heard = <StreamSubscription<Object?>>[];
+  bool _stands = false;
+  bool _saidBuffering = false;
 
   @override
   final SsFrameNotifier<SsPlayerPhase> phase = SsFrameNotifier(SsPlayerPhase.opening);
@@ -126,7 +137,8 @@ class SsPlayerControlsController implements SsPlayerControls {
     position.value = timeline.position;
     duration.value = _known(timeline.duration);
     playing.value = player.state.playing;
-    buffering.value = player.state.buffering;
+    _stands = false;
+    _saidBuffering = buffering.value = player.state.buffering;
     _heard.addAll([
       timeline.positions.listen((p) => position.value = p),
       timeline.durations.listen((d) => duration.value = _known(d)),
@@ -134,7 +146,7 @@ class SsPlayerControlsController implements SsPlayerControls {
         playing.value = value;
         _tellWait();
       }),
-      player.stream.buffering.listen((value) => buffering.value = value),
+      player.stream.buffering.listen((_) => _tellBuffering()),
       player.stream.tracks.listen((_) => _tellMenus()),
       player.stream.track.listen((_) => _tellMenus()),
     ]);
@@ -190,6 +202,22 @@ class SsPlayerControlsController implements SsPlayerControls {
     _config.onPlayPause?.call(isPlaying: !wasPlaying);
   }
 
+  /// The player does not go, though it may say it loads nothing (app #571).
+  void stands(bool value) {
+    _stands = value;
+    _tellBuffering();
+  }
+
+  bool get _loads => _stands || (_player?.state.buffering ?? false);
+
+  void _tellBuffering() {
+    final loads = _loads;
+    buffering.value = loads;
+    if (loads == _saidBuffering) return;
+    _saidBuffering = loads;
+    _config.onBuffering?.call(loads);
+  }
+
   @override
   void seekTo(Duration target) {
     final player = _player;
@@ -198,13 +226,17 @@ class SsPlayerControlsController implements SsPlayerControls {
     final reopen = _config.onReopenAt;
     // A stream being opened again is not buffering for media_kit, but a
     // seek would queue behind it.
-    final waits = player.state.buffering || timeline.isReopening;
+    final waits = _loads || timeline.isReopening;
     if (reopen != null && waits) {
       unawaited(reopen(target));
       // Where the film goes: the player says nothing until it is there.
       position.value = timeline.position;
     } else {
-      unawaited(player.seek(target));
+      unawaited(
+        player.seek(target).then((_) {
+          if (identical(player, _player)) _config.onSought?.call(target);
+        }),
+      );
     }
     _config.onSeek?.call(target);
   }

@@ -4,14 +4,15 @@ import '../utils/clock.dart';
 import 'ss_player_probe.dart';
 
 /// How a video player stands at one moment, for [SsPlayerUnstick]: mpv's
-/// `pause`, `core-idle`, `paused-for-cache`, and whether an image is on the
-/// screen ([ssIsVisibleOutput]).
+/// `pause`, `core-idle`, `paused-for-cache`, `seeking`, and whether an image
+/// is on the screen ([ssIsVisibleOutput]).
 class SsPlayerMotion {
   const SsPlayerMotion({
     required this.paused,
     required this.idle,
     required this.waitingForData,
     required this.visible,
+    this.seeking = false,
   });
 
   /// Paused by the user or the app.
@@ -26,9 +27,13 @@ class SsPlayerMotion {
   /// An image is on the screen.
   final bool visible;
 
-  /// Neither paused nor waiting for data, and yet not going: the player
-  /// waits for a seek that mpv queued behind a read (app BUG-246).
-  bool get standsOnASeek => !paused && idle && !waitingForData;
+  /// A seek has not ended (`seeking`): for a paused player, which does
+  /// nothing anyway.
+  final bool seeking;
+
+  /// Not waiting for data, and yet not going: the player waits for a seek
+  /// that mpv queued behind a read (app BUG-246).
+  bool get standsOnASeek => idle && !waitingForData && (!paused || seeking);
 
   /// The image is on the screen and the video goes.
   bool get goesOnScreen => visible && !idle;
@@ -68,10 +73,12 @@ Future<SsPlayerMotion?> ssReadPlayerMotion(SsGetPlayerProperty get) async {
     if ([paused, idle, waitingForData, voConfigured].any((v) => v.isEmpty)) {
       return null;
     }
+    final seeking = paused == 'yes' && await _isSeeking(get);
     return SsPlayerMotion(
       paused: paused == 'yes',
       idle: idle == 'yes',
       waitingForData: waitingForData == 'yes',
+      seeking: seeking,
       visible: ssIsVisibleOutput(
         voConfigured: voConfigured,
         currentVo: currentVo,
@@ -83,46 +90,60 @@ Future<SsPlayerMotion?> ssReadPlayerMotion(SsGetPlayerProperty get) async {
   }
 }
 
+/// A player that does not say it is not seeking.
+Future<bool> _isSeeking(SsGetPlayerProperty get) async {
+  try {
+    return await get('seeking') == 'yes';
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Starts a periodic timer: [Timer.periodic] outside tests.
 typedef SsStartPeriodicTimer =
     Timer Function(Duration every, void Function(Timer timer) tick);
 
-/// Opens the stream again when the player stands on a seek after its first
-/// frame (app BUG-246, DEC-669).
+/// Opens the stream again when the player stands on a seek (app BUG-246,
+/// DEC-669; app #571), and says while the film does not go.
 ///
-/// On Android media_kit shows the first frame on an output nobody sees,
-/// then switches to the surface of the video and seeks to where it is; mpv
-/// makes its decoder again and seeks too. If mpv is reading ahead at that
-/// moment and the read waits for a piece the phone does not have, both
-/// seeks wait behind it: the screen stays black with the data of the point
-/// on the phone, until that piece arrives. Opening again aborts the read,
-/// as for a seek while loading (app BUG-83), and the surface is ready by
-/// then.
+/// mpv queues a seek behind the read it is doing. If that read waits for a
+/// piece the phone does not have, the screen stays black, with the data of
+/// the point on the phone, until the piece arrives. Opening again aborts
+/// the read, as for a seek while loading (app BUG-83). It happens:
 ///
-/// From [arm], at the first frame, it reads the player every quarter of
-/// [after]; when the player has stood on a seek for [after], it calls
-/// [onStuck], once. It stops reading once the image is on the screen and
-/// the video goes, and says so with [onGoing]; or after [onStuck], or at
-/// [close].
+/// - at the first frame ([arm]): on Android media_kit shows it on an output
+///   nobody sees, then switches to the surface of the video and seeks to
+///   where it is; mpv makes its decoder again and seeks too;
+/// - at a seek ([sought]) while the player does not say it loads: once the
+///   file is open media_kit says it does not, though the point is missing.
+///
+/// Each of the two gives the right to one [onStuck], with the point asked,
+/// when the player has stood on a seek for [after]; it is read every quarter
+/// of it. Until the image is on the screen and the video goes ([onGoing])
+/// the player is read, and [onLoading] says that it stands: a place whose
+/// data is missing is still a wait. A paused player is not read.
 class SsPlayerUnstick {
   SsPlayerUnstick({
     required this.after,
     required Future<SsPlayerMotion?> Function() read,
-    required void Function() onStuck,
+    required void Function(Duration? target) onStuck,
     void Function()? onGoing,
+    void Function(bool loading)? onLoading,
     Duration Function()? elapsed,
     SsStartPeriodicTimer? startPeriodicTimer,
   }) : _read = read,
        _onStuck = onStuck,
        _onGoing = onGoing,
+       _onLoading = onLoading,
        _elapsed = elapsed ?? ssElapsedFromNow(),
        _startPeriodicTimer = startPeriodicTimer ?? Timer.periodic;
 
   /// How long the player may stand on a seek before the stream opens again.
   final Duration after;
   final Future<SsPlayerMotion?> Function() _read;
-  final void Function() _onStuck;
+  final void Function(Duration? target) _onStuck;
   final void Function()? _onGoing;
+  final void Function(bool loading)? _onLoading;
   final Duration Function() _elapsed;
   final SsStartPeriodicTimer _startPeriodicTimer;
 
@@ -133,18 +154,60 @@ class SsPlayerUnstick {
   bool _over = false;
   bool _reading = false;
 
+  /// The video is not going yet, since the last event.
+  bool _waits = false;
+
+  /// The last event gives the right to open the stream again.
+  bool _mayReopen = false;
+
+  /// Where the last seek goes; null for where the player is.
+  Duration? _target;
+
   /// Since when the player stands on a seek; null while it does not.
   Duration? _standingSince;
 
+  /// Counts the events: a read begun before one says nothing after it.
+  int _events = 0;
+  bool _saidLoading = false;
+
+  /// The player opened the stream: it may stand there without saying so.
+  void watch() => _begin(mayReopen: false);
+
   /// The player showed its first frame.
-  void arm() {
-    if (_over || _timer != null) return;
-    _timer = _startPeriodicTimer(every, (_) => unawaited(_check()));
+  void arm() => _begin(mayReopen: true);
+
+  /// The player was asked a plain seek to [target].
+  void sought(Duration target) => _begin(mayReopen: true, target: target);
+
+  /// The stream is being opened again: no read holds a seek any more.
+  void reopened() => _begin(mayReopen: false);
+
+  /// The player plays, or is paused.
+  void playing(bool value) {
+    if (value && _waits) _start();
   }
 
   /// No more reads of this player.
   void close() {
     _over = true;
+    _stop();
+  }
+
+  void _begin({required bool mayReopen, Duration? target}) {
+    _events++;
+    _waits = true;
+    _mayReopen = mayReopen;
+    _target = target;
+    _standingSince = null;
+    _start();
+  }
+
+  void _start() {
+    if (_over) return;
+    _timer ??= _startPeriodicTimer(every, (_) => unawaited(_check()));
+  }
+
+  void _stop() {
     _timer?.cancel();
     _timer = null;
   }
@@ -152,26 +215,44 @@ class SsPlayerUnstick {
   Future<void> _check() async {
     if (_reading || _over) return;
     _reading = true;
+    final event = _events;
     final SsPlayerMotion? motion;
     try {
       motion = await _read();
     } finally {
       _reading = false;
     }
-    if (_over || motion == null) return;
+    if (_over || event != _events) return;
+    if (motion == null) {
+      _standingSince = null;
+      return;
+    }
     if (motion.goesOnScreen) {
-      close();
+      _waits = false;
+      _stop();
+      _sayLoading(false);
       _onGoing?.call();
       return;
     }
-    if (!motion.standsOnASeek) {
+    _sayLoading(motion.standsOnASeek && !motion.paused);
+    final mayReopen = motion.standsOnASeek && _mayReopen;
+    if (!mayReopen) {
       _standingSince = null;
+      // Nothing changes until it plays ([playing]).
+      if (motion.paused) _stop();
       return;
     }
     final now = _elapsed();
     final since = _standingSince ??= now;
     if (now - since < after) return;
-    close();
-    _onStuck();
+    _mayReopen = false;
+    _standingSince = null;
+    _onStuck(_target);
+  }
+
+  void _sayLoading(bool loading) {
+    if (loading == _saidLoading) return;
+    _saidLoading = loading;
+    _onLoading?.call(loading);
   }
 }

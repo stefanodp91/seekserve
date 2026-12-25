@@ -86,6 +86,75 @@ void main() {
     });
   });
 
+  group('a player that stands and says it does not load (app #571)', () {
+    late List<bool> told;
+    late List<Duration> sought;
+    late List<Duration> reopened;
+    late SsPlayerControlsController controls;
+    late _Opened open;
+
+    setUp(() {
+      told = [];
+      sought = [];
+      reopened = [];
+      controls = SsPlayerControlsController(
+        SsPlayerControlsConfig(
+          onBuffering: told.add,
+          onSought: sought.add,
+          onReopenAt: (target) async => reopened.add(target),
+        ),
+      );
+      open = _Opened()..to(controls);
+    });
+
+    test('loads for the controls and for the app, until both say no', () {
+      controls.stands(true);
+      expect(controls.buffering.value, isTrue);
+      open.player
+        ..saysBuffering(true)
+        ..saysBuffering(false);
+      expect(controls.buffering.value, isTrue);
+      controls.stands(false);
+      expect(controls.buffering.value, isFalse);
+      expect(told, [true, false]);
+    });
+
+    test('opens the stream again for a jump', () async {
+      controls
+        ..stands(true)
+        ..seekTo(_minute);
+      await Future<void>.delayed(Duration.zero);
+      expect(reopened, [_minute]);
+      expect(sought, isEmpty);
+    });
+
+    test('a plain jump is told once the player has it', () async {
+      controls.seekTo(_minute);
+      expect(sought, isEmpty);
+      await Future<void>.delayed(Duration.zero);
+      expect(sought, [_minute]);
+      expect(reopened, isEmpty);
+    });
+
+    test('a jump of a player that has gone is told to nobody', () async {
+      controls
+        ..seekTo(_minute)
+        ..detach();
+      await Future<void>.delayed(Duration.zero);
+      expect(sought, isEmpty);
+    });
+
+    test('a new player does not stand', () {
+      controls.stands(true);
+      final next = _Opened()..to(controls);
+      expect(controls.buffering.value, isFalse);
+      next.player.saysBuffering(false);
+      expect(controls.buffering.value, isFalse);
+      controls.stands(true);
+      expect(told, [true, true]);
+    });
+  });
+
   group('the wait', () {
     test('of the host is held by the person\'s pause alone', () {
       final controls = SsPlayerControlsController(config());

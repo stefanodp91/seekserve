@@ -82,9 +82,12 @@ class SsPlayerWatch {
   /// The player opened the stream or the file.
   void opened() => _life.reach(SsPlayerStage.opened);
 
-  /// The player stood on a seek and opened the stream again
-  /// ([SsPlayerUnstick]).
-  void unstuck() => _life.reach(SsPlayerStage.unstuck);
+  /// The player stood on a seek ([SsPlayerUnstick]) and opens the stream again
+  /// at [target]: a line each time, the stage only the first.
+  void unstuck(Duration target) {
+    _write('stood on a seek: opened again at ${target.inMilliseconds} ms');
+    _life.reach(SsPlayerStage.unstuck);
+  }
 
   /// The unstick saw the video going on the screen and stopped reading the
   /// player ([SsPlayerUnstick], app BUG-274).

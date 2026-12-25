@@ -23,6 +23,17 @@
   After a format tried again, ▶/⏸ listened to the player that was gone.
 - The subtitles menu no longer lists the torrent's files when there is no `streamUrlBuilder` to open them.
 
+### Fixed — A jump no longer leaves the screen black (app #571)
+
+- Once a file is open, media_kit says it does not load, even when the piece of the starting point is missing. A jump
+  then was a plain seek, which mpv queues behind the read that waits for that piece: a black screen with no word, also
+  with the new point on the phone. `SsPlayerUnstick` now starts again at each jump, not only at the first frame, and
+  opens the stream again at the point asked when the player has stood for `unstickAfter`; once for each jump.
+- From the opening until the video goes, a player that stands is told as buffering, to the controls and to
+  `onBufferingChanged`.
+- A paused player whose seek does not end is opened again too, and stays paused. A paused player is no longer read.
+- The debug log has a line for each time the stream is opened again.
+
 ## 0.5.6 - 2026-12-22
 
 ### Changed — libtorrent brought up to date
