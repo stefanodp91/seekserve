@@ -11,6 +11,7 @@ import '../theme/ss_theme.dart';
 import 'ss_extra_subtitles.dart';
 import 'ss_player_controls_controller.dart';
 import 'ss_player_diagnostics.dart';
+import 'ss_player_frame.dart';
 import 'ss_player_overlay.dart';
 import 'ss_player_recovery.dart';
 import 'ss_player_unstick.dart';
@@ -154,6 +155,14 @@ class SsVideoPlayer extends StatefulWidget {
   /// DEC-669); null, the default, never.
   final Duration? unstickAfter;
 
+  /// Draws the app's own controls in place of the player's; null, the
+  /// default, for the player's own. The player then draws only the film and
+  /// its subtitles: no circle, no panel of a wait, no error and no words,
+  /// not even before there is a film ([SsPlayerControls.phase]). [title],
+  /// [onBack], [topBarActions], [isFullscreen], [onFullscreenToggle] and
+  /// [showStreamUrl] are then the app's own business.
+  final SsPlayerControlsBuilder? controlsBuilder;
+
   const SsVideoPlayer({
     super.key,
     required this.streamUrl,
@@ -190,6 +199,7 @@ class SsVideoPlayer extends StatefulWidget {
     this.onSubtitleHost,
     this.diagnostics,
     this.unstickAfter,
+    this.controlsBuilder,
   });
 
   @override
@@ -224,7 +234,9 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
 
   /// What the controls read and ask, over each player this widget opens.
   late final SsPlayerControlsController _controls = SsPlayerControlsController(_controlsConfig());
-  String _error = '';
+
+  /// The film's picture, for the margin of its subtitles.
+  final _video = GlobalKey<VideoState>();
   bool _noVideoFrames = false;
 
   /// Takes away an error of the current [_player] that the video got over
@@ -247,6 +259,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _controls.bottomInset.addListener(_moveSubtitles);
     _probeAndPlay();
   }
 
@@ -258,15 +271,9 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     _positions?.flush();
   }
 
-  /// Shows [message], or takes the error away when empty.
-  void _showError(String message) {
-    setState(() => _error = message);
-    _controls.error.value = message.isEmpty ? null : message;
-  }
-
   /// Shows [message] and tells the app.
   void _fail(String message) {
-    _showError(message);
+    setState(() => _controls.failed(message));
     widget.onError?.call(message);
   }
 
@@ -280,7 +287,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
   }
 
   Future<void> _probeAndPlay() async {
-    _showError('');
+    setState(_controls.opening);
 
     // Local files: skip HTTP probe — media_kit handles file:// natively.
     if (widget.streamUrl.startsWith('file://')) {
@@ -363,8 +370,8 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
       positions?.update(position: p);
       // The video moved on after an error: the error was not the end of
       // it, such as a hardware decoder that did not open (app BUG-279).
-      if (_recovery.moved(p) && mounted && _error.isNotEmpty) {
-        _showError('');
+      if (_recovery.moved(p) && mounted && _controls.error.value != null) {
+        setState(_controls.recovered);
       }
     });
     timeline.durations.listen((d) => positions?.update(duration: d));
@@ -661,20 +668,49 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     super.dispose();
   }
 
+  /// Where the film's own subtitles stand, above what covers the bottom.
+  EdgeInsets get _subtitlePadding => EdgeInsets.fromLTRB(
+        SsSubtitleLine.sideMargin,
+        0,
+        SsSubtitleLine.sideMargin,
+        SsSubtitleLine.bottomMargin + _controls.bottomInset.value,
+      );
+
+  // After the frame: media_kit builds its subtitles again for it. A picture
+  // that comes later takes the margin from its configuration.
+  void _moveSubtitles() => WidgetsBinding.instance
+    ..addPostFrameCallback((_) => _video.currentState?.setSubtitleViewPadding(_subtitlePadding))
+    ..ensureVisualUpdate();
+
+  Widget? _picture(VideoControlsBuilder? controls) => _videoController == null
+      ? null
+      : Video(
+          key: _video,
+          controller: _videoController!,
+          controls: controls,
+          // A host choice draws its own line: the player's subtitles stay hidden.
+          subtitleViewConfiguration: SubtitleViewConfiguration(
+            visible: widget.selectedExtraSubtitleId == null,
+            padding: _subtitlePadding,
+          ),
+        );
+
   @override
   Widget build(BuildContext context) {
+    final builder = widget.controlsBuilder;
+    if (builder == null) return _picture(_buildControls) ?? _withoutFilm(context);
+    return SsPlayerFrame(
+      video: _picture(NoVideoControls),
+      controls: _controls,
+      host: _subtitleHost,
+      builder: builder,
+    );
+  }
+
+  /// Before there is a film: the player asks for it, or could not have it.
+  Widget _withoutFilm(BuildContext context) {
     final theme = SsTheme.of(context);
-
-    if (_videoController != null) {
-      return Video(
-        controller: _videoController!,
-        controls: _buildControls,
-        // A host choice draws its own line: the player's subtitles stay hidden.
-        subtitleViewConfiguration: SubtitleViewConfiguration(visible: widget.selectedExtraSubtitleId == null),
-      );
-    }
-
-    // Error / connecting state
+    final error = _controls.error.value;
     return ColoredBox(
       color: theme.background,
       child: Center(
@@ -683,9 +719,9 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (_error.isNotEmpty) ...[
+              if (error != null) ...[
                 Text(
-                  _error,
+                  error,
                   style: theme.bodyStyle.copyWith(color: theme.error),
                   textAlign: TextAlign.center,
                 ),

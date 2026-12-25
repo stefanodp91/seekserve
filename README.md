@@ -98,7 +98,7 @@ The SDK ships with three Flutter packages:
 - **Theme system** — `SsThemeData` + `SsTheme` (InheritedWidget), dark/light presets, torrent-semantic colours, `copyWith()` customization
 - **9 atom widgets** — `SsButton`, `SsIconButton`, `SsTextField`, `SsProgressBar`, `SsBadge`, `SsChip`, `SsSlider`, `SsCard`, `SsDialog`
 - **11 composite widgets** — `SsTorrentTile`, `SsFileTile`, `SsFileTree`, `SsTransferStats`, `SsStreamModeBadge`, `SsAddTorrentBar`, `SsAddTorrentDialog`, `SsTorrentList`, `SsTorrentDetail`, `SsDeleteConfirm`, `SsServerStatusPanel`
-- **4 player widgets** — `SsSeekControls`, `SsLoadingCircle`, `SsPlayerStatusBar`, `SsVideoPlayer`; the player starts from a given position, reports where it is, buffering and errors, and takes the host app's words and buttons
+- **4 player widgets** — `SsSeekControls`, `SsLoadingCircle`, `SsPlayerStatusBar`, `SsVideoPlayer`; the player starts from a given position, reports where it is, buffering and errors, and takes the host app's words and buttons, or its own controls (`controlsBuilder`)
 - **1 controller** — `SsTorrentManager` (ChangeNotifier wrapping `SeekServeClient`)
 - **Subtitle host** — `SsSubtitleHost`: the app gives subtitles of its own, and holds the film while they are not ready (`SsHoldOverlay`)
 - **Dart unit tests** for theme, atoms, utils and the player (160)

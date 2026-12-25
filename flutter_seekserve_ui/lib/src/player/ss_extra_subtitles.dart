@@ -40,6 +40,7 @@ class SsHold {
     this.panel = true,
     this.stopped = false,
     this.actions = const [],
+    this.tag,
   });
 
   final String message;
@@ -50,6 +51,10 @@ class SsHold {
   final bool panel;
   final bool stopped;
   final List<SsHoldAction> actions;
+
+  /// Whatever the host wants to find again on the hold it gave, such as
+  /// which of its waits this is; the player never reads it.
+  final Object? tag;
 }
 
 /// A way out of a hold, chosen by the host: «Guarda senza sottotitoli»,
@@ -354,9 +359,19 @@ List<SsTrackOption> ssSubtitleMenuOptions({
 
 /// The host's line over the video, styled like the player's own subtitles.
 class SsSubtitleLine extends StatelessWidget {
-  const SsSubtitleLine({super.key, required this.text});
+  const SsSubtitleLine({super.key, required this.text, this.bottom = bottomMargin});
 
   final ValueListenable<String?> text;
+
+  /// How far from the bottom the line stands.
+  final double bottom;
+
+  /// The margin below the subtitles when nothing covers them, as the
+  /// player's own have.
+  static const double bottomMargin = 24;
+
+  /// The margin at their sides.
+  static const double sideMargin = 16;
 
   static const _style = TextStyle(
     height: 1.4,
@@ -373,7 +388,7 @@ class SsSubtitleLine extends StatelessWidget {
           return Align(
             alignment: Alignment.bottomCenter,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              padding: EdgeInsets.fromLTRB(sideMargin, 0, sideMargin, bottom),
               child: RichText(textAlign: TextAlign.center, text: TextSpan(style: _style, children: _spans(value))),
             ),
           );

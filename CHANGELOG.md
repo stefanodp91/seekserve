@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Added — An app can draw its own player controls (app #553)
+
+#### `flutter_seekserve_ui`
+
+- **`SsVideoPlayer.controlsBuilder`** (null by default: the player's own controls, as before) draws the app's controls
+  over the video. The player then draws only the film and its subtitles: no circle, panel, error or word of its own,
+  not even before there is a film. The builder keeps its place, and so its state, in every phase and over every
+  media_kit player the widget opens.
+- **`SsPlayerControls`**, what the builder gets: the phase, the position (where a jump goes, while the stream opens
+  again), the length once known, playing, buffering, the error, the audio and subtitle menus with the choice in use, the
+  wait with the person's pause already counted, the engine's status; and `playOrPause`, `seekTo`, `skip`,
+  `selectAudio`, `selectSubtitle`, `runWaitAction`, `setBottomInset`. It is an interface: an app can fake it in its
+  tests. What changes during a build is told after that frame.
+- **`SsHold.tag`**: whatever the host wants to find again on the hold it gave.
+
+### Changed
+
+- The player's own controls are drawn over `SsPlayerControls` too, in files of their own, with tests of what they do.
+  After a format tried again, ▶/⏸ listened to the player that was gone.
+- The subtitles menu no longer lists the torrent's files when there is no `streamUrlBuilder` to open them.
+
 ## 0.5.6 - 2026-12-22
 
 ### Changed — libtorrent brought up to date

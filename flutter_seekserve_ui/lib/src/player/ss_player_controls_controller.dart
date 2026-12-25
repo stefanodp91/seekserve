@@ -63,6 +63,8 @@ class SsPlayerControlsController implements SsPlayerControls {
   final _heard = <StreamSubscription<Object?>>[];
 
   @override
+  final SsFrameNotifier<SsPlayerPhase> phase = SsFrameNotifier(SsPlayerPhase.opening);
+  @override
   final SsFrameNotifier<Duration> position = SsFrameNotifier(Duration.zero);
   @override
   final SsFrameNotifier<Duration?> duration = SsFrameNotifier(null);
@@ -80,6 +82,27 @@ class SsPlayerControlsController implements SsPlayerControls {
   final SsFrameNotifier<SsPlayerWait?> wait = SsFrameNotifier(null);
   @override
   final SsFrameNotifier<TorrentStatus?> torrentStatus = SsFrameNotifier(null);
+
+  /// How much of the bottom the subtitles leave free.
+  final SsFrameNotifier<double> bottomInset = SsFrameNotifier(0);
+
+  @override
+  void setBottomInset(double inset) => bottomInset.value = inset;
+
+  /// The stream is asked for again: no error, and no film until it answers.
+  void opening() {
+    error.value = null;
+    if (_player == null) phase.value = SsPlayerPhase.opening;
+  }
+
+  /// An error of the film or, without one, of the stream that did not answer.
+  void failed(String message) {
+    error.value = message.isEmpty ? null : message;
+    if (_player == null) phase.value = SsPlayerPhase.failed;
+  }
+
+  /// The film got over its error.
+  void recovered() => error.value = null;
 
   /// What the app says now, at each build of the widget.
   void configure(SsPlayerControlsConfig config) {
@@ -99,6 +122,7 @@ class SsPlayerControlsController implements SsPlayerControls {
     _player = player;
     _timeline = timeline;
     _host = host;
+    phase.value = SsPlayerPhase.ready;
     position.value = timeline.position;
     duration.value = _known(timeline.duration);
     playing.value = player.state.playing;
@@ -136,7 +160,19 @@ class SsPlayerControlsController implements SsPlayerControls {
   void dispose() {
     detach();
     _config.appWait?.removeListener(_tellWait);
-    for (final one in [position, duration, playing, buffering, error, audio, subtitles, wait, torrentStatus]) {
+    for (final one in [
+      phase,
+      position,
+      duration,
+      playing,
+      buffering,
+      error,
+      audio,
+      subtitles,
+      wait,
+      torrentStatus,
+      bottomInset,
+    ]) {
       one.dispose();
     }
   }
@@ -163,7 +199,13 @@ class SsPlayerControlsController implements SsPlayerControls {
     // A stream being opened again is not buffering for media_kit, but a
     // seek would queue behind it.
     final waits = player.state.buffering || timeline.isReopening;
-    unawaited(reopen != null && waits ? reopen(target) : player.seek(target));
+    if (reopen != null && waits) {
+      unawaited(reopen(target));
+      // Where the film goes: the player says nothing until it is there.
+      position.value = timeline.position;
+    } else {
+      unawaited(player.seek(target));
+    }
     _config.onSeek?.call(target);
   }
 
