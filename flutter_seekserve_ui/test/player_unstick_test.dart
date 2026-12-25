@@ -343,6 +343,22 @@ void main() {
       expect(reads, readsSoFar);
     });
 
+    test('what the player says makes it look at once', () async {
+      unstick.sought(const Duration(minutes: 6));
+      await stand(1);
+      expect(loading, [true]);
+      motion = going;
+      unstick.look();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(loading, [true, false]);
+      expect(wentOnScreen, 1);
+      final readsSoFar = reads;
+      unstick.look();
+      await Future<void>.delayed(Duration.zero);
+      expect(reads, readsSoFar, reason: 'the video goes');
+    });
+
     test('a player that goes needs no reading when it plays again', () async {
       unstick.arm();
       await tickAfter(const Duration(milliseconds: 500), going);
@@ -382,8 +398,10 @@ void main() {
         ..watch()
         ..sought(Duration.zero)
         ..reopened()
-        ..playing(true);
+        ..playing(true)
+        ..look();
       expect(timers, hasLength(1));
+      expect(reads, 0);
     });
   });
 

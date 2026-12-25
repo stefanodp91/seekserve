@@ -187,6 +187,12 @@ class SsPlayerUnstick {
     if (value && _waits) _start();
   }
 
+  /// The player says something new of its loading: read now, not at the next
+  /// turn, or a film that goes would still be told as loading.
+  void look() {
+    if (_waits) unawaited(_check());
+  }
+
   /// No more reads of this player.
   void close() {
     _over = true;
