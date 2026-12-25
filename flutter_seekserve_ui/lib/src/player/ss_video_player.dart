@@ -266,6 +266,9 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Android may have taken the surface away: media_kit makes another and
+    // seeks to where the film is, which can queue as any seek.
+    if (state == AppLifecycleState.resumed) _unstick?.arm();
     if (state != AppLifecycleState.paused) return;
     if (widget.pauseInBackground) _player?.pause();
     // In the background the app may be killed without another word.

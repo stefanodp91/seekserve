@@ -343,6 +343,92 @@ void main() {
       expect(reads, readsSoFar);
     });
 
+    test('the first frame does not take away the place of a jump', () async {
+      unstick.sought(const Duration(minutes: 6));
+      await stand(2);
+      unstick.arm();
+      await stand(5);
+
+      expect(targets, [const Duration(minutes: 6)]);
+    });
+
+    test('a jump that got there leaves the first frame no place', () async {
+      unstick.sought(const Duration(minutes: 6));
+      await tickAfter(const Duration(milliseconds: 500), going);
+      unstick.arm();
+      await stand(5);
+
+      expect(targets, [null]);
+    });
+
+    test('a player that goes without an image waits for nothing', () async {
+      final sound = going.copyWithVisible(false);
+      unstick
+        ..watch()
+        ..sought(const Duration(minutes: 6));
+      await tickAfter(const Duration(milliseconds: 500), sound);
+
+      expect(timers.last.isActive, isFalse);
+      expect(wentOnScreen, 0, reason: 'nothing on the screen');
+      unstick.playing(true);
+      await stand(8);
+      expect(stuck, 0);
+    });
+
+    test('after the first frame it waits for the image, whatever comes '
+        'between', () async {
+      unstick
+        ..arm()
+        ..sought(const Duration(minutes: 6));
+      await tickAfter(
+        const Duration(milliseconds: 500),
+        going.copyWithVisible(false),
+      );
+      await stand(5);
+
+      expect(stuck, 1);
+    });
+
+    test('a jump the player has not begun yet does not end the wait', () async {
+      unstick.sought(const Duration(minutes: 6));
+      motion = going;
+      unstick.look();
+      await Future<void>.delayed(Duration.zero);
+      expect(wentOnScreen, 0);
+
+      await stand(5);
+      expect(stuck, 1);
+    });
+
+    test('paused where it stands, it loads again as soon as it plays', () async {
+      unstick.sought(const Duration(minutes: 40));
+      await stand(2);
+      await stand(1, pausedOnASeek);
+      expect(loading, [true, false]);
+
+      unstick.playing(true);
+      expect(loading, [true, false, true]);
+    });
+
+    test('a new jump while paused forgets where it stood', () async {
+      unstick.sought(const Duration(minutes: 40));
+      await stand(1, pausedOnASeek);
+      unstick
+        ..sought(const Duration(minutes: 6))
+        ..playing(true);
+
+      expect(loading, isEmpty, reason: 'not read there yet');
+    });
+
+    test('paused where it had got to, it does not', () async {
+      unstick.sought(const Duration(minutes: 6));
+      await stand(1, pausedOnASeek);
+      await stand(1, paused);
+      unstick.playing(true);
+
+      expect(loading, isEmpty);
+    });
+
     test('what the player says makes it look at once', () async {
       unstick.sought(const Duration(minutes: 6));
       await stand(1);

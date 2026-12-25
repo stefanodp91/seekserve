@@ -71,6 +71,9 @@ class SsPlayerControlsController implements SsPlayerControls {
   SsSubtitleHostController? _host;
   final _heard = <StreamSubscription<Object?>>[];
   bool _stands = false;
+
+  /// Counts the jumps: only the last one says where the film goes.
+  int _jumps = 0;
   bool _saidBuffering = false;
 
   @override
@@ -223,6 +226,7 @@ class SsPlayerControlsController implements SsPlayerControls {
     final player = _player;
     final timeline = _timeline;
     if (player == null || timeline == null) return;
+    final jump = ++_jumps;
     final reopen = _config.onReopenAt;
     // A stream being opened again is not buffering for media_kit, but a
     // seek would queue behind it.
@@ -234,7 +238,7 @@ class SsPlayerControlsController implements SsPlayerControls {
     } else {
       unawaited(
         player.seek(target).then((_) {
-          if (identical(player, _player)) _config.onSought?.call(target);
+          if (jump == _jumps && identical(player, _player)) _config.onSought?.call(target);
         }),
       );
     }

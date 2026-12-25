@@ -32,6 +32,11 @@
 - From the opening until the video goes, a player that stands is told as buffering, to the controls and to
   `onBufferingChanged`.
 - A paused player whose seek does not end is opened again too, and stays paused. A paused player is no longer read.
+- The same when the app comes back to the front: media_kit may make a new surface and seek by itself.
+- Of two jumps close together only the last says where to open the stream again; the first frame, coming meanwhile, no
+  longer loses that place.
+- A player that goes with sound only ends the wait of a jump too. After a pause a player that still stands is told as
+  buffering at once.
 - The debug log has a line for each time the stream is opened again.
 
 ## 0.5.6 - 2026-12-22

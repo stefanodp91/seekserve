@@ -136,6 +136,24 @@ void main() {
       expect(reopened, isEmpty);
     });
 
+    test('of two jumps only the last is told', () async {
+      controls
+        ..seekTo(_minute)
+        ..seekTo(_minute * 2);
+      await Future<void>.delayed(Duration.zero);
+      expect(sought, [_minute * 2]);
+    });
+
+    test('a plain jump is not told once another opened the stream again', () async {
+      controls
+        ..seekTo(_minute)
+        ..stands(true)
+        ..seekTo(_minute * 2);
+      await Future<void>.delayed(Duration.zero);
+      expect(reopened, [_minute * 2]);
+      expect(sought, isEmpty);
+    });
+
     test('a jump of a player that has gone is told to nobody', () async {
       controls
         ..seekTo(_minute)
