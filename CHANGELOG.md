@@ -37,6 +37,8 @@
   longer loses that place.
 - A player that goes with sound only ends the wait of a jump too. After a pause a player that still stands is told as
   buffering at once.
+- Once the film goes on from a jump, a later stand opens the stream where the player is, not at that jump again. The
+  reads start again at each event, so a film that goes is no longer told as buffering for a further turn.
 - The debug log has a line for each time the stream is opened again.
 
 ## 0.5.6 - 2026-12-22

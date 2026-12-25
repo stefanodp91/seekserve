@@ -220,7 +220,7 @@ void main() {
         ..arm()
         ..arm();
 
-      expect(timers, hasLength(1));
+      expect(timers.where((t) => t.isActive), hasLength(1));
     });
 
     Future<void> stand(int reads, [SsPlayerMotion seen = standing]) async {
@@ -387,6 +387,20 @@ void main() {
       await stand(5);
 
       expect(stuck, 1);
+      expect(targets, [null], reason: 'the film went on from there');
+    });
+
+    test('an event starts the turns again: the first read that counts is one '
+        'turn after it', () async {
+      unstick.watch();
+      await stand(1);
+      unstick.sought(const Duration(minutes: 6));
+
+      expect(timers.where((t) => t.isActive), [timers.last]);
+      expect(timers, hasLength(2));
+      await tickAfter(const Duration(milliseconds: 500), going);
+      expect(loading.last, isFalse);
+      expect(timers.last.isActive, isFalse);
     });
 
     test('a jump the player has not begun yet does not end the wait', () async {
@@ -397,7 +411,7 @@ void main() {
       expect(wentOnScreen, 0);
 
       await stand(5);
-      expect(stuck, 1);
+      expect(targets, [const Duration(minutes: 6)]);
     });
 
     test('paused where it stands, it loads again as soon as it plays', () async {

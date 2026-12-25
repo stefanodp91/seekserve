@@ -225,6 +225,8 @@ class SsPlayerUnstick {
     _standingSince = null;
     _stoodPaused = false;
     _begunAt = _elapsed();
+    // The turns start again: a read before one has passed would not count.
+    _stop();
     _start();
   }
 
@@ -253,8 +255,11 @@ class SsPlayerUnstick {
       _standingSince = null;
       return;
     }
+    final settled = _elapsed() - _begunAt >= every;
+    // The film went on from there: later it stands where it is.
+    if (motion.goes && settled) _target = null;
     if (motion.goes && (motion.visible || !_wantsImage)) {
-      if (_elapsed() - _begunAt < every) return;
+      if (!settled) return;
       _waits = false;
       _stop();
       _sayLoading(false);
