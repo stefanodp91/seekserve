@@ -1,0 +1,263 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_seekserve/seekserve.dart';
+import 'package:media_kit/media_kit.dart';
+
+import 'ss_extra_subtitles.dart';
+import 'ss_frame_notifier.dart';
+import 'ss_player_controls.dart';
+import 'ss_player_timeline.dart';
+import 'ss_strings.dart';
+import 'ss_subtitle_choice.dart';
+import 'ss_track_selector.dart';
+
+/// What the app gives the controls, as its widget says it now.
+class SsPlayerControlsConfig {
+  const SsPlayerControlsConfig({
+    this.strings = const SsStrings(),
+    this.torrentStatus,
+    this.subtitleFiles = const [],
+    this.pendingSubtitleFiles = const {},
+    this.extraSubtitles = const [],
+    this.selectedExtraSubtitleId,
+    this.appWait,
+    this.onReopenAt,
+    this.onSeek,
+    this.onPlayPause,
+    this.onSubtitleChosen,
+  });
+
+  final SsStrings strings;
+  final TorrentStatus? torrentStatus;
+
+  /// The subtitle files of the torrent that can be opened.
+  final List<FileInfo> subtitleFiles;
+  final Set<int> pendingSubtitleFiles;
+  final List<SsExtraSubtitle> extraSubtitles;
+  final String? selectedExtraSubtitleId;
+  final ValueListenable<SsHold?>? appWait;
+
+  /// Opens the stream again at a position: for a jump while playback waits
+  /// for data, which a plain seek could not interrupt. Null for a file.
+  final Future<void> Function(Duration target)? onReopenAt;
+  final void Function(Duration position)? onSeek;
+  final void Function({required bool isPlaying})? onPlayPause;
+  final void Function(SsSubtitleChoice choice)? onSubtitleChosen;
+}
+
+/// The [SsPlayerControls] of a player's widget, over the media_kit [Player]
+/// it has now ([attach]).
+class SsPlayerControlsController implements SsPlayerControls {
+  SsPlayerControlsController([this._config = const SsPlayerControlsConfig()]) {
+    _config.appWait?.addListener(_tellWait);
+    torrentStatus.value = _config.torrentStatus;
+    _tellMenus();
+    _tellWait();
+  }
+
+  SsPlayerControlsConfig _config;
+  Player? _player;
+  SsPlayerTimeline? _timeline;
+  SsSubtitleHostController? _host;
+  final _heard = <StreamSubscription<Object?>>[];
+
+  @override
+  final SsFrameNotifier<Duration> position = SsFrameNotifier(Duration.zero);
+  @override
+  final SsFrameNotifier<Duration?> duration = SsFrameNotifier(null);
+  @override
+  final SsFrameNotifier<bool> playing = SsFrameNotifier(false);
+  @override
+  final SsFrameNotifier<bool> buffering = SsFrameNotifier(false);
+  @override
+  final SsFrameNotifier<String?> error = SsFrameNotifier(null);
+  @override
+  final SsFrameNotifier<SsTrackMenu> audio = SsFrameNotifier(const SsTrackMenu());
+  @override
+  final SsFrameNotifier<SsTrackMenu> subtitles = SsFrameNotifier(const SsTrackMenu());
+  @override
+  final SsFrameNotifier<SsPlayerWait?> wait = SsFrameNotifier(null);
+  @override
+  final SsFrameNotifier<TorrentStatus?> torrentStatus = SsFrameNotifier(null);
+
+  /// What the app says now, at each build of the widget.
+  void configure(SsPlayerControlsConfig config) {
+    if (config.appWait != _config.appWait) {
+      _config.appWait?.removeListener(_tellWait);
+      config.appWait?.addListener(_tellWait);
+    }
+    _config = config;
+    torrentStatus.value = config.torrentStatus;
+    _tellMenus();
+    _tellWait();
+  }
+
+  /// The player's widget opened [player]: from now on the controls are its.
+  void attach(Player player, SsPlayerTimeline timeline, SsSubtitleHostController host) {
+    detach();
+    _player = player;
+    _timeline = timeline;
+    _host = host;
+    position.value = timeline.position;
+    duration.value = _known(timeline.duration);
+    playing.value = player.state.playing;
+    buffering.value = player.state.buffering;
+    _heard.addAll([
+      timeline.positions.listen((p) => position.value = p),
+      timeline.durations.listen((d) => duration.value = _known(d)),
+      player.stream.playing.listen((value) {
+        playing.value = value;
+        _tellWait();
+      }),
+      player.stream.buffering.listen((value) => buffering.value = value),
+      player.stream.tracks.listen((_) => _tellMenus()),
+      player.stream.track.listen((_) => _tellMenus()),
+    ]);
+    host.held.addListener(_tellWait);
+    host.holdPaused.addListener(_tellWait);
+    _tellMenus();
+    _tellWait();
+  }
+
+  /// The player is about to go: what it still says changes nothing.
+  void detach() {
+    for (final one in _heard) {
+      unawaited(one.cancel());
+    }
+    _heard.clear();
+    _host?.held.removeListener(_tellWait);
+    _host?.holdPaused.removeListener(_tellWait);
+    _host = null;
+    _timeline = null;
+    _player = null;
+  }
+
+  void dispose() {
+    detach();
+    _config.appWait?.removeListener(_tellWait);
+    for (final one in [position, duration, playing, buffering, error, audio, subtitles, wait, torrentStatus]) {
+      one.dispose();
+    }
+  }
+
+  static Duration? _known(Duration duration) => duration > Duration.zero ? duration : null;
+
+  @override
+  void playOrPause() => _host?.holding ?? false ? _host?.toggleHoldPause() : _playOrPausePlayer();
+
+  void _playOrPausePlayer() {
+    final player = _player;
+    if (player == null) return;
+    final wasPlaying = playing.value;
+    unawaited(player.playOrPause());
+    _config.onPlayPause?.call(isPlaying: !wasPlaying);
+  }
+
+  @override
+  void seekTo(Duration target) {
+    final player = _player;
+    final timeline = _timeline;
+    if (player == null || timeline == null) return;
+    final reopen = _config.onReopenAt;
+    // A stream being opened again is not buffering for media_kit, but a
+    // seek would queue behind it.
+    final waits = player.state.buffering || timeline.isReopening;
+    unawaited(reopen != null && waits ? reopen(target) : player.seek(target));
+    _config.onSeek?.call(target);
+  }
+
+  /// Counted from where the player is, or goes while it gets there (app
+  /// BUG-836): two taps are two.
+  @override
+  void skip(Duration delta) {
+    final timeline = _timeline;
+    if (timeline != null) seekTo(timeline.skip(delta));
+  }
+
+  @override
+  void selectAudio(String id) {
+    final player = _player;
+    final track = player?.state.tracks.audio.where((t) => t.id == id).firstOrNull;
+    if (track != null) unawaited(player!.setAudioTrack(track));
+  }
+
+  @override
+  void selectSubtitle(String id) {
+    final choice = ssSubtitleChoiceOfMenuId(id, _embedded);
+    if (choice != null) _config.onSubtitleChosen?.call(choice);
+  }
+
+  @override
+  void runWaitAction(SsHoldAction action) {
+    // Read before the action, which can end the wait: the film that went on
+    // must not be paused by it.
+    final paused = wait.value?.paused ?? false;
+    final host = _host;
+    final byHost = host?.holding ?? false;
+    action.onPressed();
+    if (!action.backToWaiting || !paused) return;
+    byHost ? host!.toggleHoldPause() : _playOrPausePlayer();
+  }
+
+  List<SsSubtitleTrackInfo> get _embedded => ssSubtitleTrackInfos(_player?.state.tracks.subtitle ?? const []);
+
+  void _tellMenus() {
+    audio.value = _audioMenu();
+    subtitles.value = _subtitleMenu();
+  }
+
+  SsTrackMenu _audioMenu() => SsTrackMenu(
+        options: [
+          for (final t in _player?.state.tracks.audio ?? const <AudioTrack>[])
+            if (t.id != 'auto')
+              SsTrackOption(
+                id: t.id,
+                label: ssAudioTrackLabel(_config.strings, id: t.id, title: t.title, language: t.language),
+                subtitle: t.language,
+              ),
+        ],
+        selectedId: _player?.state.track.audio.id,
+      );
+
+  SsTrackMenu _subtitleMenu() {
+    final embedded = _embedded;
+    return SsTrackMenu(
+      options: ssSubtitleMenuOptions(
+        strings: _config.strings,
+        embedded: embedded,
+        externalFiles: _config.subtitleFiles,
+        extras: _config.extraSubtitles,
+        pending: _config.pendingSubtitleFiles,
+      ),
+      selectedId: _selectedSubtitle(embedded),
+    );
+  }
+
+  String? _selectedSubtitle(List<SsSubtitleTrackInfo> embedded) {
+    final extra = _config.selectedExtraSubtitleId;
+    if (extra != null) return 'extra:$extra';
+    final current = _player?.state.track.subtitle.id ?? 'no';
+    if (current == 'no' || current == 'auto') return 'off';
+    // A file of the torrent has no stable id in media_kit: not told.
+    return embedded.any((t) => t.id == current) ? 'embedded:$current' : null;
+  }
+
+  // The app's own wait goes over a hold of the host, whose pause is the
+  // person's alone (app DEC-1016, DEC-1056).
+  void _tellWait() {
+    final held = _host?.held.value;
+    final hold = _config.appWait?.value ?? held;
+    if (hold == null) {
+      wait.value = null;
+      return;
+    }
+    final byHost = held != null;
+    final paused = byHost ? _host!.holdPaused.value : !playing.value;
+    wait.value = SsPlayerWait(
+      hold: hold,
+      paused: paused,
+      panelHidden: byHost && paused && !hold.stopped,
+    );
+  }
+}

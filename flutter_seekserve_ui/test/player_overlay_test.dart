@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_seekserve/seekserve.dart';
 import 'package:flutter_seekserve_ui/flutter_seekserve_ui.dart';
+import 'package:flutter_seekserve_ui/src/player/ss_player_controls_controller.dart';
 import 'package:flutter_seekserve_ui/src/player/ss_player_overlay.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
@@ -27,6 +28,7 @@ class _Bench {
   final bool canReopen;
   final timeline = SsPlayerTimeline();
   late final host = SsSubtitleHostController(FakePlayerPort(player));
+  late final SsPlayerControlsController controls;
 
   final seeks = <Duration>[];
   final reopens = <Duration>[];
@@ -39,35 +41,37 @@ class _Bench {
     String? selectedExtra,
     List<FileInfo> files = const [],
     ValueNotifier<SsHold?>? appWait,
-    String error = '',
+    String? error,
     VoidCallback? onBack,
   }) async {
     player.stream.position.listen(timeline.heardPosition);
     player.stream.duration.listen(timeline.heardDuration);
     if (player.state.duration > Duration.zero) timeline.heardDuration(player.state.duration);
     if (player.state.position > Duration.zero) timeline.heardPosition(player.state.position);
+    controls = SsPlayerControlsController(SsPlayerControlsConfig(
+      subtitleFiles: files,
+      onSeek: seeks.add,
+      onPlayPause: ({required bool isPlaying}) => plays.add(isPlaying),
+      onReopenAt: canReopen
+          ? (target) async {
+              reopens.add(target);
+              timeline.reopen(target);
+            }
+          : null,
+      extraSubtitles: extras,
+      selectedExtraSubtitleId: selectedExtra,
+      appWait: appWait,
+      onSubtitleChosen: chosen.add,
+    ))
+      ..attach(player, timeline, host)
+      ..error.value = error;
     await tester.pumpWidget(MaterialApp(
       home: SsPlayerOverlay(
-        player: player,
-        timeline: timeline,
-        error: error,
+        controls: controls,
         title: 'A film',
         onBack: onBack,
-        torrentFiles: files,
-        streamUrlBuilder: (i) => 'file:///$i.srt',
-        onSeek: seeks.add,
-        onPlayPause: ({required bool isPlaying}) => plays.add(isPlaying),
-        onReopenAt: canReopen
-            ? (target) async {
-                reopens.add(target);
-                timeline.reopen(target);
-              }
-            : null,
-        extraSubtitles: extras,
-        selectedExtraSubtitleId: selectedExtra,
         subtitleHost: host,
         appWait: appWait,
-        onSubtitleChosen: (choice) async => chosen.add(choice),
       ),
     ));
   }
@@ -162,6 +166,21 @@ void main() {
       await _end(tester);
     });
 
+    testWidgets('taken again right after the release keeps the finger\'s time', (tester) async {
+      final b = _Bench(player: FakePlayer(position: _minute, duration: _length));
+      await b.open(tester);
+      final bar = tester.getRect(find.byType(SsSlider));
+      await tester.tapAt(bar.center);
+      await tester.pump(const Duration(milliseconds: 500));
+      final finger = await tester.startGesture(bar.centerLeft + const Offset(2, 0));
+      await finger.moveTo(bar.center - Offset(bar.width / 4, 0));
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(find.text('25:00'), findsOneWidget);
+      await finger.up();
+      expect(b.seeks, [const Duration(minutes: 50), const Duration(minutes: 25)]);
+      await _end(tester);
+    });
+
     testWidgets('stays at the start while the length is not known', (tester) async {
       final b = _Bench(player: FakePlayer(position: _minute));
       await b.open(tester);
@@ -249,17 +268,44 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('stay four seconds more after each touch', (tester) async {
-      final b = _Bench(player: FakePlayer(position: _minute, duration: _length));
-      await b.open(tester);
-      await tester.pump(const Duration(seconds: 3));
-      await tester.tap(find.byIcon(_forward10));
-      await tester.pump(const Duration(seconds: 3));
-      expect(_shown(tester), isTrue);
-      await tester.pump(const Duration(milliseconds: 1100));
-      expect(_shown(tester), isFalse);
-      await _end(tester);
-    });
+    // Three seconds, a touch, three more and they are there; then they go.
+    final touches = <String, Future<void> Function(WidgetTester tester)>{
+      '+10': (tester) => tester.tap(find.byIcon(_forward10)),
+      '⏸': (tester) => tester.tap(find.byIcon(_pause).first),
+      'back': (tester) => tester.tap(find.byIcon(_back)),
+      'a menu closed': (tester) async {
+        await tester.tap(find.byIcon(_audio));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 3));
+        tester.widget<SsTrackSelector>(find.byType(SsTrackSelector)).onSelected('1');
+        await tester.pump();
+      },
+      'the end of a drag': (tester) async {
+        final finger = await tester.startGesture(tester.getCenter(find.byType(SsSlider)));
+        await finger.moveBy(const Offset(40, 0));
+        await tester.pump(const Duration(seconds: 3));
+        await finger.up();
+      },
+    };
+    for (final MapEntry(key: name, value: touch) in touches.entries) {
+      testWidgets('stay four seconds more after $name', (tester) async {
+        final b = _Bench(
+          player: FakePlayer(
+            position: _minute,
+            duration: _length,
+            audio: const [AudioTrack('1', null, 'eng'), AudioTrack('2', null, 'ita')],
+          ),
+        );
+        await b.open(tester, onBack: () {});
+        await tester.pump(const Duration(seconds: 3));
+        await touch(tester);
+        await tester.pump(const Duration(milliseconds: 3900));
+        expect(_shown(tester), isTrue);
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(_shown(tester), isFalse);
+        await _end(tester);
+      });
+    }
 
     testWidgets('go also with the film paused, today', (tester) async {
       final b = _Bench(player: FakePlayer(playing: false));
