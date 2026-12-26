@@ -277,8 +277,8 @@ TEST_F(PrivateMagnet, WithItsFileItNeedsNobodyForTheMetadata) {
     ASSERT_TRUE(added);
     EXPECT_EQ(added.value(), magnet.substr(20, 40));  // the magnet's hash, not the file's v2
     ASSERT_TRUE(wait_for([&] { return bool(engine.list_files(added.value())); }));
-    ASSERT_TRUE(metadata_kept(added.value()));
-    EXPECT_EQ(kept(added.value()).trackers, Trackers{kSource});
+    // The save asked by the alert of the add may come first, with all of them.
+    EXPECT_TRUE(wait_for([&] { return kept(added.value()).trackers == Trackers{kSource}; }));
     EXPECT_TRUE(pex_off(kept(added.value())));
     EXPECT_EQ(uri_of(added.value()), magnet);
 }

@@ -23,6 +23,12 @@
   After a format tried again, ▶/⏸ listened to the player that was gone.
 - The subtitles menu no longer lists the torrent's files when there is no `streamUrlBuilder` to open them.
 
+### Fixed — A torrent added again right after a start keeps its resume data (app #578)
+
+- The save asked again when a torrent is added, new in this version, took the place of good resume data with some that had
+  no piece when the torrent had just been restored and libtorrent was still looking at its files. It is asked only for a
+  torrent that has none.
+
 ### Fixed — The database waits for the disk once, and only when something changed (app #579, #562)
 
 - A torrent added wrote its files to `cache_entries` one by one, each with its own wait for the disk: 300 for 300 files.

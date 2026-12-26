@@ -260,6 +260,55 @@ TEST_F(EngineResumeDataTest, MetadataSavedBeforeTheRowIsSavedAgain) {
     SaveBeforeTheRow::remove();
 }
 
+namespace {
+
+// Counts the saves of resume data in every database opened while it lives.
+class CountedSaves {
+public:
+    CountedSaves() {
+        count() = 0;
+        sqlite3_auto_extension(on_open_entry());
+    }
+    ~CountedSaves() { sqlite3_cancel_auto_extension(on_open_entry()); }
+
+    static std::atomic<int>& count() {
+        static std::atomic<int> n{0};
+        return n;
+    }
+
+private:
+    static int on_statement(unsigned, void*, void*, void* sql) {
+        if (std::strstr(static_cast<const char*>(sql), "SET resume_data")) ++count();
+        return 0;
+    }
+    static int on_open(sqlite3* db, char**, const sqlite3_api_routines*) {
+        return sqlite3_trace_v2(db, SQLITE_TRACE_STMT, on_statement, nullptr);
+    }
+    static void (*on_open_entry())() { return reinterpret_cast<void (*)()>(on_open); }
+};
+
+}  // namespace
+
+// The app adds a torrent the engine has just started again. Until libtorrent
+// has looked at its files it knows of no piece: resume data asked by then
+// took the place of the good ones, and the next start had it at 0 %.
+TEST_F(EngineResumeDataTest, ATorrentAddedAgainKeepsTheResumeDataItHas) {
+    auto torrent = make_torrent(dir_, "a.mkv", 7);
+    config_.session.resume_save_interval = std::chrono::seconds(0);
+    const auto id = first_run(torrent);
+    ASSERT_FALSE(stored(id).empty());
+
+    CountedSaves saves;
+    {
+        SeekServeEngine engine(config_);
+        ASSERT_TRUE(engine.add_torrent(torrent));
+    }  // the end waits for what was asked
+
+    EXPECT_EQ(saves.count(), 0);
+    EXPECT_TRUE(decode(stored(id)).have_pieces.all_set());
+    EXPECT_EQ(decode(stored(id)).have_pieces.size(), kPieces);
+}
+
 // Without the switch the engine behaves as before: nothing is kept.
 TEST_F(EngineResumeDataTest, WritesNothingWhenSwitchedOff) {
     config_.session.resume_data = false;

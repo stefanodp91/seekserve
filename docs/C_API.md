@@ -281,7 +281,9 @@ ss_error_t ss_set_event_callback(SeekServeEngine* engine,
                                   ss_event_callback_t callback, void* user_data);
 ```
 
-Events are JSON: `{"type":"metadata_received","data":{"torrent_id":"..."}}`.
+Events are JSON: `{"type":"metadata_received","data":{"torrent_id":"..."}}`. The torrents an engine
+starts again with may have theirs before a callback is set, and nobody hears it: `has_metadata` in
+the status says it at any time.
 
 ## Memory Management
 
