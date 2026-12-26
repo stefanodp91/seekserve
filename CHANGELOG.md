@@ -23,6 +23,14 @@
   After a format tried again, ▶/⏸ listened to the player that was gone.
 - The subtitles menu no longer lists the torrent's files when there is no `streamUrlBuilder` to open them.
 
+### Fixed — Two readers in two big pieces no longer read them again at every chunk (app #577)
+
+- A stream keeps the pieces it reads through libtorrent up to `piece_cache_bytes`. The player and the passenger of the
+  subtitles in two pieces that did not fit together, two of 16 MB with the default, took each other's away: a whole piece
+  read again for almost every chunk. The two pieces in use now stay, even over the limit; a piece read to its end goes
+  first, so a reader alone still keeps one.
+- A read that ended after its stream was closed left its piece in memory for as long as the source lived.
+
 ### Fixed — An alert of libtorrent no longer waits half a second (app #578)
 
 - libtorrent signals its alerts only when its queue goes from none to one. A signal that came while the handlers of the

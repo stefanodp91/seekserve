@@ -412,10 +412,12 @@ PieceBuffer filled(int size, char fill) {
 
 class ByteSourcePiecesTest : public ByteSourceTest {
 protected:
-    std::unique_ptr<ByteSource> make_reading_source(std::shared_ptr<FakePieceReader> pieces) {
+    std::unique_ptr<ByteSource> make_reading_source(
+        std::shared_ptr<FakePieceReader> pieces,
+        std::int64_t piece_cache_bytes = 16 * 1024 * 1024) {
         return std::make_unique<ByteSource>(lt::torrent_handle{}, 0, file_path_, *mapper_,
                                             *avail_, std::chrono::seconds(1), pieces,
-                                            16 * 1024 * 1024);
+                                            piece_cache_bytes);
     }
 };
 
@@ -459,6 +461,42 @@ TEST_F(ByteSourcePiecesTest, APieceIsReadOnceThenFromMemory) {
     EXPECT_EQ(pieces->reads.load(), 1);
     EXPECT_EQ(src->piece_reads(), 1);
     EXPECT_EQ(src->cache_hits(), 1);
+}
+
+// The player and the passenger of the subtitles in two pieces that do not
+// fit in the memory together (app #577).
+TEST_F(ByteSourcePiecesTest, TwoReadersInTwoPiecesReadEachOnce) {
+    auto pieces = std::make_shared<FakePieceReader>();
+    pieces->answers.emplace(0, filled(kPieceLength, 'P'));
+    pieces->answers.emplace(1, filled(kPieceLength, 'Q'));
+    auto src = make_reading_source(pieces, /*piece_cache_bytes=*/kPieceLength);
+    avail_->mark_complete(0);
+    avail_->mark_complete(1);
+
+    for (int i = 0; i < 20; ++i) {
+        auto player = src->read(i * 10, 10);
+        auto passenger = src->read(kPieceLength + i * 10, 10);
+        ASSERT_TRUE(player.ok());
+        ASSERT_TRUE(passenger.ok());
+        EXPECT_EQ(player.value()[0], 'P');
+        EXPECT_EQ(passenger.value()[0], 'Q');
+    }
+
+    EXPECT_EQ(pieces->reads.load(), 2);
+}
+
+// One reader through the pieces, chunk by chunk: the memory of one piece.
+TEST_F(ByteSourcePiecesTest, AReaderAloneKeepsOnlyThePieceItIsIn) {
+    auto pieces = std::make_shared<FakePieceReader>();
+    for (int p = 0; p < 2; ++p) pieces->answers.emplace(p, filled(kPieceLength, 'R'));
+    auto src = make_reading_source(pieces, /*piece_cache_bytes=*/kPieceLength);
+    avail_->mark_complete(0);
+    avail_->mark_complete(1);
+
+    for (int at = 0; at < kPieceLength + 100; at += 100) ASSERT_TRUE(src->read(at, 100).ok());
+
+    EXPECT_EQ(pieces->reads.load(), 2);
+    EXPECT_EQ(src->cached_bytes(), kPieceLength);
 }
 
 TEST_F(ByteSourcePiecesTest, AReadAcrossAPieceOnDiskAndANewOne) {

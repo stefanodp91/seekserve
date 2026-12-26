@@ -53,6 +53,8 @@ std::int64_t ByteSource::piece_reads() const { return piece_reads_.load(); }
 
 std::int64_t ByteSource::cache_hits() const { return cache_hits_.load(); }
 
+std::int64_t ByteSource::cached_bytes() const { return cache_.bytes(); }
+
 ByteSourceStats ByteSource::stats() const {
     return ByteSourceStats{disk_reads_.load(), read_timeouts_.load(), waiting_download_.load(),
                            waiting_answer_.load()};
@@ -135,6 +137,7 @@ Result<std::vector<std::uint8_t>> ByteSource::read_by_piece(std::int64_t offset,
             if (take <= 0) break;
             const char* from = bytes.value().data.get() + in_piece;
             out.insert(out.end(), from, from + take);
+            cache_.read_up_to(piece, in_piece + take);
             if (take < n) break;
         }
         pos += n;
@@ -230,7 +233,7 @@ void ByteSource::cancel() {
     }
     cv_.notify_all();
     if (pieces_) pieces_->cancel();
-    cache_.clear();
+    cache_.close();
 }
 
 std::int64_t ByteSource::file_size() const {

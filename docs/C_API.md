@@ -65,7 +65,8 @@ them and never fewer than two (`SCHEDULER_POLICY.md`).
 
 `piece_cache_bytes` (default 16 MB): a piece that arrives during a stream is read through
 libtorrent, which has it before it is written to the file (app BUG-236); a stream keeps so
-many bytes of such pieces for its next chunks, always at least one piece.
+many bytes of such pieces for its next chunks, always at least one piece, and two while two
+readers (the player and a passenger) are in different ones, even over the limit (app #577).
 
 Downloads, sharing and resume data:
 

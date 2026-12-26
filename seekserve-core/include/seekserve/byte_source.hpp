@@ -60,6 +60,8 @@ public:
     // Pieces read through libtorrent, and chunks found in memory instead.
     std::int64_t piece_reads() const;
     std::int64_t cache_hits() const;
+    // Bytes of such pieces in memory now.
+    std::int64_t cached_bytes() const;
     ByteSourceStats stats() const;
 
 private:
