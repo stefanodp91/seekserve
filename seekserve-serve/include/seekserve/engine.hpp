@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <map>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <mutex>
@@ -305,13 +306,26 @@ private:
     // the id yet while the torrent is still being added.
     // `even_if_unchanged`: without libtorrent's only_if_modified, for a change
     // the engine wants kept whatever libtorrent thinks of it.
-    void request_resume_data(const lt::torrent_handle& handle, bool flush_to_disk = false,
-                             bool even_if_unchanged = false);
-    void request_resume_data(const TorrentId& id, bool flush_to_disk = false);
-    void request_all_resume_data(bool flush_to_disk = false);
-    // Writes an answer in the torrent's row, unless the torrent was removed.
-    void save_resume_answer(const TorrentId& id, lt::add_torrent_params answer);
+    void request_resume_data(const lt::torrent_handle& handle, bool even_if_unchanged = false);
+    void request_resume_data(const TorrentId& id);
+    void request_all_resume_data();
+    // Writes an answer in the torrent's row, unless the torrent was removed or
+    // the answer counts pieces that may not be written: a whole torrent's has
+    // them all, and the flush that settles them asks again (app #585).
+    void save_resume_answer(const lt::torrent_handle& handle, const TorrentId& id,
+                            lt::add_torrent_params answer);
     void files_looked_at(const TorrentId& id);
+    // A finished file is saved again at each tick until the row has all its
+    // pieces: libtorrent leaves out those still being written, and with
+    // another file under way no flush of its own tells when they are.
+    void save_until_whole(const TorrentId& id, FileIndex file);
+    void ask_for_finished_files();
+    // Of the finished files, `saved` has these pieces: whoever has all of its
+    // own is done.
+    void finished_files_saved(const TorrentId& id,
+                              const lt::typed_bitfield<lt::piece_index_t>& saved);
+    // The files are checked again, or in error: nothing is finished any more.
+    void forget_finished_files(const lt::torrent_handle& handle);
     // libtorrent's error keeps a torrent paused until it is cleared, and
     // clear_error alone checks the files against the sizes libtorrent remembers
     // of them: what made the error, a file it could not open, is there again
@@ -319,12 +333,14 @@ private:
     // the error, releases the files and reads them again. A torrent in error has
     // no peers to lose.
     void try_again_after_error(const lt::torrent_handle& handle, const TorrentId& id);
-    void check_files_again(const lt::torrent_handle& handle);
     // The pieces of a torrent known to be in its files (app #582). By handle:
     // a torrent removed and added again is another one.
     std::shared_ptr<WrittenPieces> written_of(const lt::torrent_handle& handle);
-    // Whether pieces of the torrent may still have to be written.
-    bool any_waits(const lt::torrent_handle& handle);
+    // What the torrent's pieces answer; false for one with no such pieces.
+    bool ask_written(const lt::torrent_handle& handle, bool (WrittenPieces::*what)() const);
+    // Which files libtorrent writes to, and no longer to the part file. Asked
+    // when an alert says they changed: before it the answer may be an old one.
+    void look_at_files_in_place(const lt::torrent_handle& handle);
     // Nothing for a torrent with no such pieces: libtorrent still flushes one
     // already removed.
     void tell_written(const lt::torrent_handle& handle, void (WrittenPieces::*what)());
@@ -333,9 +349,10 @@ private:
     // Asks for every torrent and waits for the answers, up to
     // SessionConfig::resume_flush_timeout.
     void flush_resume_data();
-    // Until the pieces already verified are written, `until` at the latest:
-    // libtorrent saves only the written ones as there.
-    void wait_for_writes(std::chrono::steady_clock::time_point until);
+    // Asks for the flush of every torrent with pieces still to be written: its
+    // alert saves them.
+    void ask_for_last_flushes();
+    void last_flush_done(const lt::torrent_handle& handle);
 
     Config config_;
     net::io_context ioc_;
@@ -357,6 +374,8 @@ private:
     // Restored from resume data, their files not looked at yet: libtorrent's
     // answers have no pieces (keep_saved_pieces). Guarded by mu_.
     std::unordered_set<TorrentId> unchecked_ids_;
+    // Finished files whose pieces are not all saved yet. Guarded by mu_.
+    std::unordered_map<TorrentId, std::set<FileIndex>> finished_files_;
     // The file whose ends come ahead, by torrent, and their pieces (app
     // BUG-231). Guarded by mu_.
     struct EndsAhead {
@@ -393,6 +412,8 @@ private:
 
     // Resume data requests libtorrent has not answered yet.
     int resume_pending_ = 0;
+    // The flushes the closing engine waits for. Guarded by resume_mu_.
+    std::set<lt::torrent_handle> last_flushes_;
     std::mutex resume_mu_;
     std::condition_variable resume_cv_;
     // Timer ticks (seconds) since the last periodic save.

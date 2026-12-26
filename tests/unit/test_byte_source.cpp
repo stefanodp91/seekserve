@@ -420,6 +420,11 @@ protected:
                                             piece_cache_bytes, written_);
     }
 
+    void SetUp() override {
+        ByteSourceTest::SetUp();
+        written_->on_files_in_place({true});
+    }
+
     // There, and in the file.
     void mark_written(PieceIndex piece) {
         avail_->mark_complete(piece);
@@ -486,9 +491,23 @@ TEST_F(ByteSourcePiecesTest, APieceIsReadOnceThenFromMemory) {
     EXPECT_EQ(src->cache_hits(), 1);
 }
 
-// A piece this file shares with the next one: written while nobody wanted
-// this file, its bytes are not in it.
-TEST_F(ByteSourcePiecesTest, APieceOfTwoFilesIsReadThroughTheLibrary) {
+// Written while nobody wanted this file, its bytes are not in it yet.
+TEST_F(ByteSourcePiecesTest, APieceOfAFileNotInPlaceIsReadThroughTheLibrary) {
+    written_->on_files_in_place({false});
+    mark_written(0);
+    auto pieces = std::make_shared<FakePieceReader>();
+    pieces->answers.emplace(0, filled(kPieceLength, 'R'));
+    auto src = make_reading_source(pieces);
+
+    auto result = src->read(0, 10);
+
+    ASSERT_TRUE(result.ok());
+    EXPECT_EQ(result.value()[0], 'R');
+}
+
+// The part of the other file may be gone, and the piece with it for
+// libtorrent: this file has its own.
+TEST_F(ByteSourcePiecesTest, APieceOfTwoFilesIsReadFromThisOne) {
     lt::file_storage two;
     two.set_piece_length(kPieceLength);
     two.add_file("t/a.bin", kPieceLength + 100);
@@ -498,17 +517,14 @@ TEST_F(ByteSourcePiecesTest, APieceOfTwoFilesIsReadThroughTheLibrary) {
     mark_written(0);
     mark_written(1);
     auto pieces = std::make_shared<FakePieceReader>();
-    pieces->answers.emplace(1, filled(kPieceLength, 'R'));
     auto src = make_reading_source(pieces);
 
-    auto whole = src->read(0, 10);
     auto shared = src->read(kPieceLength, 10);
     src.reset();
 
-    ASSERT_TRUE(whole.ok());
-    EXPECT_EQ(whole.value()[0], test_byte(0));
     ASSERT_TRUE(shared.ok());
-    EXPECT_EQ(shared.value()[0], 'R');
+    EXPECT_EQ(shared.value()[0], test_byte(kPieceLength));
+    EXPECT_EQ(pieces->reads.load(), 0);
 }
 
 TEST_F(ByteSourcePiecesTest, CancelledItKeepsNoPieceInMemory) {

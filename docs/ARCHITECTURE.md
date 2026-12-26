@@ -97,7 +97,7 @@ SeekServeEngine (facade)
 
 - **Thread-per-connection**: VLC sends concurrent requests during seek. Async Beast would block on ByteSource::read() anyway.
 - **Lock-free availability**: Pieces only transition false→true (monotonic). Atomic compare-exchange is sufficient.
-- **Two ways to read a piece**: from the file once libtorrent has flushed it there (`WrittenPieces`: its `piece_finished_alert` before a `cache_flushed_alert`, app #582); through `read_piece()` until then, and always for a piece shared by two files (`piece_cache_bytes`).
+- **Two ways to read a piece**: from the file once libtorrent has flushed it there (`WrittenPieces`: its `piece_finished_alert` before a `cache_flushed_alert`, app #582) and has the file in its place: while nobody wants a file its pieces go to the part file, and they are moved when it is wanted (`file_prio_alert`); through `read_piece()` until then (`piece_cache_bytes`).
 - **Separate io_context**: Engine owns its own io_context rather than sharing with libtorrent, for clean lifecycle.
 - **removed_ids_ set**: Guards alert handlers against late alerts for already-removed torrents, avoiding race with session manager.
 - **libtorrent, a fixed commit of RC_2_1**: its maintenance branch, where its fixes come first; a commit and not the branch, so that a build is always the same. What 2.1 changed by default is set back in `measured_settings.cpp`, where the app was measured with other values. Needed for WebTorrent support (WebRTC via libdatachannel), which is built only with `SEEKSERVE_ENABLE_WEBTORRENT=ON`.

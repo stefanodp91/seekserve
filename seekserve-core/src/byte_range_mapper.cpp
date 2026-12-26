@@ -53,10 +53,4 @@ PieceIndex ByteRangeMapper::end_piece() const {
     return static_cast<PieceIndex>(req.piece) + 1;
 }
 
-bool ByteRangeMapper::is_shared(PieceIndex piece) const {
-    const std::int64_t start = static_cast<std::int64_t>(piece) * piece_length_;
-    const std::int64_t end = std::min(start + piece_length_, fs_.total_size());
-    return start < file_offset_ || end > file_offset_ + file_size_;
-}
-
 } // namespace seekserve

@@ -29,14 +29,25 @@
   that moment took every piece that was there for written and read zeros or old bytes from the file, with no error: a
   film just finished, or a seek that opens the stream again. Now a piece comes from the file only after libtorrent has
   said, with a flush asked at each opening, that its writes are done; until then through libtorrent (`WrittenPieces`).
-- A piece shared by two files always comes through libtorrent: its bytes may be in the part file, not in the file.
+- A file nobody wants has its pieces in libtorrent's part file, and gets them when it is wanted: the start and the end of
+  the next file, which come ahead, were read from the file before they were in it, as zeros. Its pieces come through
+  libtorrent until its `file_prio_alert`. A piece shared by two files follows the same rule: its part in this file is read
+  from it even when the other file is gone from the disk.
+- The end of a flush could be told after the hash of a piece that had waited for it, and the piece passed for written:
+  `patches/libtorrent/0004-…` tells it first.
+- A check asked while one is under way does nothing in libtorrent, and no longer makes the engine forget the pieces that
+  one has found.
 - `share_subtitles` waits, up to the read timeout, for bytes that are there but come through libtorrent: it is asked
   once, and an answer too early sent an MP4 to the TV with the wrong type. It does not wait for missing pieces.
 - The resume data saved when a file is finished lacked the pieces still being written, or counted them when the whole
   torrent was there. Ended before the next save (`resume_save_interval`), the engine started again with the file not
-  whole or, after a kill, with wrong bytes; the alerts taken at once (app #578) made the first more likely. They are
-  saved once the pieces are written, and the engine that closes waits for that, within `resume_flush_timeout` (app #585).
-- New tests, `seekserve-disk-tests`, with a write held back in libtorrent's own storage.
+  whole or, after a kill, with wrong bytes; the alerts taken at once (app #578) made the first more likely. Now a whole
+  torrent is saved once its pieces are written, after a pause too, and a finished file is saved at once and again every
+  second until the row has all its pieces (app #585).
+- The engine that closes saves what is written, then waits, within `resume_flush_timeout`, for the pieces that were still
+  being written when it began: not for those that come after, and a slow write costs its own piece alone. Of a whole
+  torrent libtorrent does not say which piece is missing: it keeps what was saved before.
+- New tests, `seekserve-disk-tests`, with writes held back in libtorrent's own storage.
 
 ### Fixed — What is saved before the files are looked at keeps the pieces (app #578)
 

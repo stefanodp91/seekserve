@@ -16,8 +16,6 @@ public:
     std::int64_t file_size() const;
     PieceIndex first_piece() const;
     PieceIndex end_piece() const;
-    // Whether another file has bytes of `piece` too.
-    bool is_shared(PieceIndex piece) const;
 
 private:
     const lt::file_storage& fs_;

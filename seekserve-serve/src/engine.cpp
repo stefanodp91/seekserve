@@ -317,19 +317,17 @@ void SeekServeEngine::wire_alerts() {
             cache_->on_file_completed(id, fi);
             fire_event("file_completed",
                 "{\"torrent_id\":\"" + id + "\",\"file_index\":" + std::to_string(fi) + "}");
-            // Saved now it would lack the pieces still being written or, with
-            // the whole torrent there, count them (app #585). The flush of
-            // libtorrent at the end of the download saves it, or the next
-            // resume_save_interval. No flush here: it holds back the hashes
-            // and the reads of the other files.
-            if (!any_waits(a.handle)) request_resume_data(a.handle);
+            // No flush here: it holds back the hashes and the reads of the
+            // other files.
+            save_until_whole(id, fi);
+            request_resume_data(a.handle);
         });
 
     // save_resume_data_alert → cache database
     sessions_->alert_dispatcher().on<lt::save_resume_data_alert>(
         [this](const lt::save_resume_data_alert& a) {
             if (auto found = sessions_->id_of(a.handle)) {
-                save_resume_answer(*found, a.params);
+                save_resume_answer(a.handle, *found, a.params);
             }
             resume_data_answered();
         });
@@ -347,23 +345,32 @@ void SeekServeEngine::wire_alerts() {
     sessions_->alert_dispatcher().on<lt::cache_flushed_alert>(
         [this](const lt::cache_flushed_alert& a) {
             // Even if unchanged: for libtorrent a piece written is nothing
-            // new after a save of the same second. Asked before the others
-            // know: who waits for the writes waits for it too.
-            if (any_waits(a.handle)) {
-                request_resume_data(a.handle, /*flush_to_disk=*/false, /*even_if_unchanged=*/true);
-            }
+            // new after a save of the same second. Asked before the engine
+            // that closes knows of the flush: it waits for the answer too.
+            const bool waited = ask_written(a.handle, &WrittenPieces::any_waits);
             tell_written(a.handle, &WrittenPieces::on_flushed);
+            if (waited) request_resume_data(a.handle, /*even_if_unchanged=*/true);
+            last_flush_done(a.handle);
         });
     sessions_->alert_dispatcher().on<lt::file_error_alert>(
-        [this](const lt::file_error_alert& a) { tell_written(a.handle, &WrittenPieces::on_file_error); });
+        [this](const lt::file_error_alert& a) {
+            tell_written(a.handle, &WrittenPieces::on_file_error);
+            forget_finished_files(a.handle);
+            // The files whose priority did change, when that failed.
+            look_at_files_in_place(a.handle);
+        });
+    sessions_->alert_dispatcher().on<lt::file_prio_alert>(
+        [this](const lt::file_prio_alert& a) { look_at_files_in_place(a.handle); });
     sessions_->alert_dispatcher().on<lt::state_changed_alert>(
         [this](const lt::state_changed_alert& a) {
             if (a.state != lt::torrent_status::checking_resume_data) return;
             tell_written(a.handle, &WrittenPieces::forget);
+            forget_finished_files(a.handle);
         });
     sessions_->alert_dispatcher().on<lt::torrent_removed_alert>(
         [this](const lt::torrent_removed_alert& a) {
             tell_written(a.handle, &WrittenPieces::forget);
+            last_flush_done(a.handle);
             std::lock_guard lock(written_mu_);
             written_.erase(a.handle);
         });
@@ -419,8 +426,7 @@ Result<TorrentId> SeekServeEngine::add_torrent(const std::string& uri,
             // answer without them would take the place of the good one.
             const bool none_saved = handle.torrent_file() && cache_->load_resume_data(id).empty();
             if (changed || none_saved) {
-                request_resume_data(handle, /*flush_to_disk=*/false,
-                                    /*even_if_unchanged=*/none_saved);
+                request_resume_data(handle, /*even_if_unchanged=*/none_saved);
             }
         }
     }
@@ -504,6 +510,7 @@ Result<void> SeekServeEngine::remove_torrent(const TorrentId& id, bool delete_fi
         unchecked_ids_.erase(id);
         states_.erase(id);
         ends_ahead_.erase(id);
+        finished_files_.erase(id);
     }
     catalog_.remove(id);
     return sessions_->remove_torrent(id, delete_files);
@@ -522,6 +529,10 @@ Result<void> SeekServeEngine::pause_torrent(const TorrentId& id) {
     spdlog::info("Engine: paused torrent {}", id);
     fire_event("torrent_paused", "{\"torrent_id\":\"" + id + "\"}");
     request_resume_data(id);
+    // The pieces still being written are saved when they are: a pause flushes
+    // the files too, but does not say so. Without its metadata a torrent has
+    // no files to flush.
+    if (catalog_.has_metadata(id)) handle.flush_cache();
     return {};
 }
 
@@ -534,13 +545,6 @@ void SeekServeEngine::try_again_after_error(const lt::torrent_handle& handle, co
     }
     if (!st.errc) return;
     spdlog::warn("Engine: torrent {} in error ({}), checked again", id, st.errc.message());
-    check_files_again(handle);
-}
-
-void SeekServeEngine::check_files_again(const lt::torrent_handle& handle) {
-    // Now, not only when libtorrent says so: a stream opened in between must
-    // not trust what was written before.
-    tell_written(handle, &WrittenPieces::forget);
     handle.force_recheck();
 }
 
@@ -606,7 +610,7 @@ Result<void> SeekServeEngine::recheck_torrent(const TorrentId& id) {
     if (!handle.is_valid()) {
         return make_error_code(errc::torrent_not_found);
     }
-    check_files_again(handle);
+    handle.force_recheck();
     spdlog::info("Engine: recheck of torrent {}", id);
     return {};
 }
@@ -642,7 +646,7 @@ Result<void> SeekServeEngine::remove_trackers(const TorrentId& id,
     // again. A save lost with the process is done again at the next call:
     // the old resume data bring the trackers back, so there is something to
     // take away.
-    if (removed > 0 || uri_changed) request_resume_data(handle, false, true);
+    if (removed > 0 || uri_changed) request_resume_data(handle, /*even_if_unchanged=*/true);
     spdlog::info("Engine: {} tracker(s) taken away from torrent {}", removed, id);
     return {};
 }
@@ -1508,9 +1512,11 @@ void SeekServeEngine::on_tick(const boost::system::error_code& ec) {
         try {
             tick_reader(id);
         } catch (const std::exception& e) {
-            spdlog::debug("Engine: torrent {} went during its tick: {}", id, e.what());
+            spdlog::debug("Engine: no tick for torrent {}: {}", id, e.what());
         }
     }
+
+    ask_for_finished_files();
 
     // Torrents that changed are saved again every resume_save_interval: a
     // process killed without warning loses at most that much.
@@ -1635,12 +1641,12 @@ void SeekServeEngine::give_wanted_pieces(const TorrentId& id) {
     }
 }
 
-void SeekServeEngine::request_resume_data(const TorrentId& id, bool flush_to_disk) {
+void SeekServeEngine::request_resume_data(const TorrentId& id) {
     if (!config_.session.resume_data) return;
-    request_resume_data(sessions_->get_handle(id), flush_to_disk);
+    request_resume_data(sessions_->get_handle(id));
 }
 
-void SeekServeEngine::request_resume_data(const lt::torrent_handle& handle, bool flush_to_disk,
+void SeekServeEngine::request_resume_data(const lt::torrent_handle& handle,
                                           bool even_if_unchanged) {
     if (!config_.session.resume_data || !handle.is_valid()) return;
 
@@ -1648,7 +1654,6 @@ void SeekServeEngine::request_resume_data(const lt::torrent_handle& handle, bool
     // only if something changed, so an idle torrent is not written again.
     auto flags = lt::torrent_handle::save_info_dict;
     if (!even_if_unchanged) flags |= lt::torrent_handle::only_if_modified;
-    if (flush_to_disk) flags |= lt::torrent_handle::flush_disk_cache;
 
     {
         std::lock_guard lock(resume_mu_);
@@ -1663,14 +1668,17 @@ void SeekServeEngine::request_resume_data(const lt::torrent_handle& handle, bool
     }
 }
 
-void SeekServeEngine::request_all_resume_data(bool flush_to_disk) {
+void SeekServeEngine::request_all_resume_data() {
     if (!config_.session.resume_data) return;
     for (const auto& id : sessions_->list_torrents()) {
-        request_resume_data(id, flush_to_disk);
+        request_resume_data(id);
     }
 }
 
-void SeekServeEngine::save_resume_answer(const TorrentId& id, lt::add_torrent_params answer) {
+void SeekServeEngine::save_resume_answer(const lt::torrent_handle& handle, const TorrentId& id,
+                                         lt::add_torrent_params answer) {
+    // Of a torrent not whole libtorrent counts the writes by itself.
+    if (answer.have_pieces.all_set() && ask_written(handle, &WrittenPieces::any_in_doubt)) return;
     bool unchecked = false;
     {
         std::lock_guard lock(mu_);
@@ -1681,8 +1689,52 @@ void SeekServeEngine::save_resume_answer(const TorrentId& id, lt::add_torrent_pa
         const auto saved = decode_resume_data(cache_->load_resume_data(id));
         if (saved) keep_saved_pieces(answer, *saved);
     }
+    const auto saved_pieces = answer.have_pieces;
     // The cache only updates the row of a torrent it still has.
     cache_->save_resume_data(id, encode_resume_data(std::move(answer)));
+    finished_files_saved(id, saved_pieces);
+}
+
+void SeekServeEngine::save_until_whole(const TorrentId& id, FileIndex file) {
+    if (!config_.session.resume_data) return;
+    std::lock_guard lock(mu_);
+    if (!removed_ids_.count(id)) finished_files_[id].insert(file);
+}
+
+void SeekServeEngine::ask_for_finished_files() {
+    std::vector<TorrentId> ids;
+    {
+        std::lock_guard lock(mu_);
+        for (const auto& [id, files] : finished_files_) ids.push_back(id);
+    }
+    for (const auto& id : ids) {
+        request_resume_data(sessions_->get_handle(id), /*even_if_unchanged=*/true);
+    }
+}
+
+void SeekServeEngine::finished_files_saved(
+    const TorrentId& id, const lt::typed_bitfield<lt::piece_index_t>& saved) {
+    const auto ti = catalog_.torrent_info(id);
+    std::lock_guard lock(mu_);
+    auto finished = finished_files_.find(id);
+    if (finished == finished_files_.end() || !ti) return;
+    auto& files = finished->second;
+    for (auto file = files.begin(); file != files.end();) {
+        const ByteRangeMapper mapper(ti->layout(), *file);
+        bool whole = mapper.end_piece() <= saved.size();
+        for (auto p = mapper.first_piece(); whole && p < mapper.end_piece(); ++p) {
+            whole = saved.get_bit(lt::piece_index_t{p});
+        }
+        file = whole ? files.erase(file) : std::next(file);
+    }
+    if (files.empty()) finished_files_.erase(finished);
+}
+
+void SeekServeEngine::forget_finished_files(const lt::torrent_handle& handle) {
+    const auto id = sessions_->id_of(handle);
+    if (!id) return;
+    std::lock_guard lock(mu_);
+    finished_files_.erase(*id);
 }
 
 void SeekServeEngine::files_looked_at(const TorrentId& id) {
@@ -1701,36 +1753,47 @@ void SeekServeEngine::resume_data_answered() {
 void SeekServeEngine::flush_resume_data() {
     if (!config_.session.resume_data || !sessions_) return;
     const auto until = std::chrono::steady_clock::now() + config_.session.resume_flush_timeout;
-    wait_for_writes(until);
-    request_all_resume_data(/*flush_to_disk=*/true);
+    // What is written by now first, or one slow write could cost all of it.
+    request_all_resume_data();
+    ask_for_last_flushes();
 
     std::unique_lock lock(resume_mu_);
-    bool done = resume_cv_.wait_until(lock, until, [this] { return resume_pending_ == 0; });
+    bool done = resume_cv_.wait_until(
+        lock, until, [this] { return resume_pending_ == 0 && last_flushes_.empty(); });
     if (!done) {
-        spdlog::warn("Engine: {} resume data request(s) unanswered at shutdown", resume_pending_);
+        spdlog::warn("Engine: {} resume data request(s) and {} flush(es) unanswered at shutdown",
+                     resume_pending_, last_flushes_.size());
     }
 }
 
-void SeekServeEngine::wait_for_writes(std::chrono::steady_clock::time_point until) {
-    auto writing = [this] {
+void SeekServeEngine::ask_for_last_flushes() {
+    std::vector<lt::torrent_handle> writing;
+    {
         std::lock_guard lock(written_mu_);
-        std::vector<lt::torrent_handle> found;
         for (const auto& [handle, pieces] : written_) {
-            if (pieces->any_waits()) found.push_back(handle);
+            if (pieces->any_waits()) writing.push_back(handle);
         }
-        return found;
-    };
-    for (const auto& handle : writing()) {
+    }
+    for (const auto& handle : writing) {
+        {
+            std::lock_guard lock(resume_mu_);
+            last_flushes_.insert(handle);
+        }
         try {
             handle.flush_cache();
         } catch (const std::exception& e) {
             spdlog::debug("Engine: no flush of a torrent that went: {}", e.what());
+            last_flush_done(handle);
         }
     }
-    std::unique_lock lock(resume_mu_);
-    if (!resume_cv_.wait_until(lock, until, [&] { return writing().empty(); })) {
-        spdlog::warn("Engine: writes still under way at shutdown");
+}
+
+void SeekServeEngine::last_flush_done(const lt::torrent_handle& handle) {
+    {
+        std::lock_guard lock(resume_mu_);
+        if (last_flushes_.erase(handle) == 0) return;
     }
+    resume_cv_.notify_all();
 }
 
 std::shared_ptr<WrittenPieces> SeekServeEngine::written_of(const lt::torrent_handle& handle) {
@@ -1740,22 +1803,30 @@ std::shared_ptr<WrittenPieces> SeekServeEngine::written_of(const lt::torrent_han
     return pieces;
 }
 
-bool SeekServeEngine::any_waits(const lt::torrent_handle& handle) {
+bool SeekServeEngine::ask_written(const lt::torrent_handle& handle,
+                                  bool (WrittenPieces::*what)() const) {
     std::lock_guard lock(written_mu_);
     auto it = written_.find(handle);
-    return it != written_.end() && it->second->any_waits();
+    return it != written_.end() && ((*it->second).*what)();
 }
 
 void SeekServeEngine::tell_written(const lt::torrent_handle& handle, void (WrittenPieces::*what)()) {
-    {
-        std::lock_guard lock(written_mu_);
-        auto it = written_.find(handle);
-        if (it != written_.end()) ((*it->second).*what)();
+    std::lock_guard lock(written_mu_);
+    auto it = written_.find(handle);
+    if (it != written_.end()) ((*it->second).*what)();
+}
+
+void SeekServeEngine::look_at_files_in_place(const lt::torrent_handle& handle) {
+    std::vector<bool> in_place;
+    try {
+        for (const auto priority : handle.get_file_priorities()) {
+            in_place.push_back(priority != lt::dont_download);
+        }
+    } catch (const std::exception& e) {
+        spdlog::debug("Engine: no priorities of a torrent that went: {}", e.what());
+        return;
     }
-    // Under its lock, or wait_for_writes could miss it between its look and
-    // its wait.
-    { std::lock_guard lock(resume_mu_); }
-    resume_cv_.notify_all();
+    written_of(handle)->on_files_in_place(std::move(in_place));
 }
 
 SeekServeEngine::TorrentState* SeekServeEngine::find_state(const TorrentId& id) {

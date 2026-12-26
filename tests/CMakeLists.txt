@@ -91,26 +91,41 @@ target_compile_definitions(seekserve-integration-tests PRIVATE
 gtest_discover_tests(seekserve-integration-tests)
 
 # --- Tests with a disk that takes its time ---
-# libtorrent's own mmap_storage.cpp, with a call to the test where libtorrent
-# can simulate a slow write: linked before the library, it takes the place of
-# the library's. An executable of its own, the others keep libtorrent's.
-set(SEEKSERVE_MMAP_STORAGE "${CMAKE_SOURCE_DIR}/extern/libtorrent/src/mmap_storage.cpp")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SEEKSERVE_MMAP_STORAGE}")
-file(READ "${SEEKSERVE_MMAP_STORAGE}" storage_source)
-string(REPLACE "#ifdef TORRENT_SIMULATE_SLOW_WRITE" "seekserve_test_before_write(static_cast<int>(piece));
-#ifdef TORRENT_SIMULATE_SLOW_WRITE" held_source "${storage_source}")
-if(held_source STREQUAL storage_source)
-    message(FATAL_ERROR "seekserve: libtorrent's mmap_storage.cpp has no slow write to hold")
-endif()
-file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/held_mmap_storage.cpp"
-    CONTENT "void seekserve_test_before_write(int piece);\n${held_source}" @ONLY)
+# libtorrent's own files, with a call to the test (integration/held_write.hpp)
+# in front of the line that starts what it holds: linked before the library,
+# they take the place of the library's. An executable of its own, the others
+# keep libtorrent's.
+function(seekserve_hooked_source name)
+    set(original "${CMAKE_SOURCE_DIR}/extern/libtorrent/src/${name}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${original}")
+    file(READ "${original}" source)
+    set(hooks ${ARGN})
+    while(hooks)
+        list(POP_FRONT hooks line call)
+        string(REPLACE "${line}" "${call};\n${line}" hooked "${source}")
+        if(hooked STREQUAL source)
+            message(FATAL_ERROR "seekserve: libtorrent's ${name} has no \"${line}\" to hold")
+        endif()
+        set(source "${hooked}")
+    endwhile()
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/held_${name}"
+        CONTENT "#include \"held_hooks.hpp\"\n${source}" @ONLY)
+endfunction()
+
+seekserve_hooked_source(mmap_storage.cpp
+    "#ifdef TORRENT_SIMULATE_SLOW_WRITE" "seekserve_test_before_write(static_cast<int>(piece))"
+    "// extend our file priorities in case it's truncated" "seekserve_test_before_priorities()")
+seekserve_hooked_source(mmap_disk_io.cpp
+    "m_completed_jobs.append(m_ios, std::move(jobs))" "if (ret) seekserve_test_before_answer()")
 
 add_executable(seekserve-disk-tests
     integration/test_written_pieces.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/held_mmap_storage.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/held_mmap_disk_io.cpp"
 )
 
 target_include_directories(seekserve-disk-tests PRIVATE
+    integration
     $<TARGET_PROPERTY:torrent-rasterbar,INCLUDE_DIRECTORIES>
 )
 target_compile_definitions(seekserve-disk-tests PRIVATE

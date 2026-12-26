@@ -15,6 +15,9 @@ namespace seekserve {
 // it and holds back the hashes after it, so a piece whose
 // piece_finished_alert comes before a cache_flushed_alert is written.
 // A lost alert only leaves a piece out: it is then read through libtorrent.
+//
+// Written is not yet in the file: a piece that comes while nobody wants its
+// file goes to libtorrent's part file, and to the file once that is wanted.
 class WrittenPieces {
 public:
     // piece_finished_alert: verified, maybe not written yet.
@@ -24,21 +27,29 @@ public:
     void on_flushed();
     // file_error_alert: a write may have failed, no flush tells whose.
     void on_file_error();
+    // file_prio_alert: the files libtorrent now writes to and has moved the
+    // pieces of the part file to, by index. The others are not in place.
+    void on_files_in_place(std::vector<bool> files);
     // The files are checked again: nothing is known of them.
     void forget();
 
-    bool has(PieceIndex piece) const;
+    // Whether `file` has its bytes of the piece.
+    bool has(PieceIndex piece, FileIndex file) const;
     // Whether a verified piece may still have to be written.
     bool any_waits() const;
+    // Whether a verified piece may not be written: it waits, or an error came
+    // before the flush that would have told.
+    bool any_in_doubt() const;
 
 private:
-    enum class State : std::uint8_t { unknown, verified, written };
+    enum class State : std::uint8_t { unknown, verified, written, doubtful };
 
     // Every piece in `from` goes to `to`.
     void move_all(State from, State to);
 
     mutable std::mutex mu_;
     std::vector<State> pieces_;
+    std::vector<bool> in_place_;
 };
 
 } // namespace seekserve

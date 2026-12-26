@@ -75,9 +75,8 @@ private:
     // the others through libtorrent (app BUG-236, DEC-657, #582).
     Result<std::vector<std::uint8_t>> read_by_piece(std::int64_t offset, std::int64_t len,
                                                     std::chrono::milliseconds wait);
-    // Whether `piece` is read from the file. One shared with another file never
-    // is: its bytes may be in libtorrent's part file, or on their way from
-    // there, since when nobody wanted this file. With mu_ held.
+    // Whether `piece` is read from the file: written, and not in libtorrent's
+    // part file or on its way from there.
     bool in_the_file(PieceIndex piece) const;
     // A piece's bytes from memory or through libtorrent; one libtorrent does
     // not have goes back to waiting (errc::timeout_waiting_for_piece).

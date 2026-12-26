@@ -46,7 +46,7 @@ ByteSource::ByteSource(lt::torrent_handle handle,
 }
 
 bool ByteSource::in_the_file(PieceIndex piece) const {
-    return written_ && written_->has(piece) && !mapper_.is_shared(piece);
+    return written_ && written_->has(piece, file_idx_);
 }
 
 std::int64_t ByteSource::piece_reads() const { return piece_reads_.load(); }

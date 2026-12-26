@@ -63,7 +63,8 @@ struct SessionConfig {
     // start at once, as before.
     bool resume_data = false;
     // How often the resume data of a torrent that changed is saved again;
-    // 0 = only on events (metadata, a completed file, a pause, shutdown).
+    // 0 = only on events (metadata, a completed file, a pause, shutdown). A
+    // completed file is saved until all its pieces are, once a second.
     std::chrono::seconds resume_save_interval{0};
     // How long shutdown waits for the last resume data to be written.
     std::chrono::milliseconds resume_flush_timeout{3000};

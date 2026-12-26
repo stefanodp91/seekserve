@@ -77,6 +77,7 @@ The SDK ships with three Flutter packages:
 - **libtorrent patch** — `patches/libtorrent/0001-part-file-export-a-slot-without-this-file.patch`, applied by CMake: exporting a part-file slot that holds only another file's part no longer fails with "file too short"
 - **libtorrent patch** — `patches/libtorrent/0002-a-deadline-that-asks-a-second-peer.patch`: a flag of `set_piece_deadline` for a piece whose last blocks a slow peer holds; without it nothing changes
 - **libtorrent patch** — `patches/libtorrent/0003-ask-busy-peers-for-urgent-blocks.patch`: a peer with 3 seconds of requests out is still asked for the blocks a reader waits for, as before libtorrent 2.1.2
+- **libtorrent patch** — `patches/libtorrent/0004-tell-a-job-before-those-it-held-back.patch`: the end of a flush is told before the end of the jobs that waited for it, so that the order of the alerts says which pieces are written
 - **Offline cache** — SQLite-backed, LRU eviction, quota enforcement, offline-ready detection
 - **C API** — opaque handle, JSON data exchange, callback events — ready for Flutter FFI / Dart `ffigen`
 - **REST control API** — add/remove torrents, list files, select streams, monitor status via JSON
