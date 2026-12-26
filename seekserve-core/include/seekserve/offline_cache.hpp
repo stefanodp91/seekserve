@@ -47,6 +47,8 @@ public:
     // (added_at) and its resume data stay, and no row is made.
     void update_torrent_uri(const TorrentId& id, const std::string& uri);
     std::vector<std::pair<TorrentId, std::string>> list_torrent_uris() const;
+    // Empty when the torrent has no row.
+    std::string load_torrent_uri(const TorrentId& id) const;
 
     // Resume data of a saved torrent (see encode_resume_data). Kept in the
     // torrent's own row: saving needs the row, and it goes when the row goes.

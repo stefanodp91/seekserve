@@ -23,6 +23,12 @@
   After a format tried again, ▶/⏸ listened to the player that was gone.
 - The subtitles menu no longer lists the torrent's files when there is no `streamUrlBuilder` to open them.
 
+### Changed — Smaller wastes (app #581)
+
+- Every HTTP answer says `Connection: close`, as the server does after it; it said `keep-alive`.
+- The answer for a stream that is not there no longer holds the lock of the streams while it is sent.
+- The URI of one torrent is read alone, not with those of all the others.
+
 ### Fixed — A torrent added again right after a start keeps its resume data (app #578)
 
 - The save asked again when a torrent is added, new in this version, took the place of good resume data with some that had

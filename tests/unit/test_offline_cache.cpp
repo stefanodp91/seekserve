@@ -294,6 +294,15 @@ TEST_F(OfflineCacheTest, SintelTorrentFiles) {
     }
 }
 
+TEST_F(OfflineCacheTest, ATorrentsUriIsFoundByItsId) {
+    seekserve::OfflineCacheManager cache(make_config());
+    cache.save_torrent_uri("abc123", "magnet:?xt=urn:btih:abc123");
+    cache.save_torrent_uri("def456", "magnet:?xt=urn:btih:def456");
+
+    EXPECT_EQ(cache.load_torrent_uri("def456"), "magnet:?xt=urn:btih:def456");
+    EXPECT_EQ(cache.load_torrent_uri("gone"), "");
+}
+
 // --- What it costs to write (app #579, #562) ---
 
 namespace {

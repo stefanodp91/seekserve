@@ -439,6 +439,28 @@ std::vector<std::pair<TorrentId, std::string>> OfflineCacheManager::list_torrent
     return result;
 }
 
+std::string OfflineCacheManager::load_torrent_uri(const TorrentId& id) const {
+    std::lock_guard lock(mu_);
+    if (!db_) return "";
+
+    const char* sql = R"(
+        SELECT uri FROM torrents WHERE torrent_id = ?;
+    )";
+
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) return "";
+
+    sqlite3_bind_text(stmt, 1, id.c_str(), static_cast<int>(id.size()), SQLITE_TRANSIENT);
+
+    std::string uri;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        uri = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+    }
+
+    sqlite3_finalize(stmt);
+    return uri;
+}
+
 void OfflineCacheManager::save_resume_data(const TorrentId& id, const std::vector<char>& data) {
     std::lock_guard lock(mu_);
     if (!db_) return;

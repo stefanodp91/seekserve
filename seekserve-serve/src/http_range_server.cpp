@@ -627,9 +627,10 @@ void HttpRangeServer::handle_connection(tcp::socket& socket) {
                   req.method_string(), sanitize_url(req.target()),
                   req.count(http::field::range) ? std::string(req[http::field::range]) : "(none)");
 
+    // One request a connection: every answer says that it closes.
     auto send_small_response = [&](auto&& res) {
         res.set(http::field::server, "SeekServe/0.1");
-        res.set(http::field::connection, req.keep_alive() ? "keep-alive" : "close");
+        res.set(http::field::connection, "close");
         res.prepare_payload();
         boost::system::error_code write_ec;
         http::write(stream, res, write_ec);
@@ -637,7 +638,7 @@ void HttpRangeServer::handle_connection(tcp::socket& socket) {
 
     auto send_head = [&](auto&& res, std::int64_t cl) {
         res.set(http::field::server, "SeekServe/0.1");
-        res.set(http::field::connection, req.keep_alive() ? "keep-alive" : "close");
+        res.set(http::field::connection, "close");
         res.content_length(cl);
         boost::system::error_code write_ec;
         http::write(stream, res, write_ec);
@@ -675,7 +676,7 @@ void HttpRangeServer::handle_connection(tcp::socket& socket) {
         // Send headers using Beast's empty_body serializer
         http::response<http::empty_body> header{status, req.version()};
         header.set(http::field::server, "SeekServe/0.1");
-        header.set(http::field::connection, req.keep_alive() ? "keep-alive" : "close");
+        header.set(http::field::connection, "close");
         header.set(http::field::content_type, ct);
         header.set(http::field::accept_ranges, "bytes");
         if (!cr.empty()) header.set(http::field::content_range, cr);
@@ -810,15 +811,17 @@ void HttpRangeServer::handle_connection(tcp::socket& socket) {
     std::string content_type;
     {
         std::lock_guard lock(sources_mu_);
-        auto it = sources_.find(key);
-        if (it == sources_.end()) {
-            send_error(http::status::not_found, "Stream not found");
-            return;
+        if (auto it = sources_.find(key); it != sources_.end()) {
+            source = it->second.source;
+            content_type = it->second.file_path.empty()
+                ? "application/octet-stream"
+                : mime_type(it->second.file_path);
         }
-        source = it->second.source;
-        content_type = it->second.file_path.empty()
-            ? "application/octet-stream"
-            : mime_type(it->second.file_path);
+    }
+    // With the lock free: the client may take its time to read the answer.
+    if (!source) {
+        send_error(http::status::not_found, "Stream not found");
+        return;
     }
 
     // A passenger asked for bytes that are not here yet: it asks again later.

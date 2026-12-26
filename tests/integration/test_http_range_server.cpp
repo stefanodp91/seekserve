@@ -261,6 +261,15 @@ TEST_F(HttpRangeServerTest, InvalidRangeReturns416) {
 
 // --- 404 for unknown stream ---
 
+// The server closes the connection after each answer, whatever the client
+// asked: an answer that said keep-alive had it send the next request there.
+TEST_F(HttpRangeServerTest, EveryAnswerSaysTheConnectionCloses) {
+    const std::string stream = "/stream/abc123/0?token=testtoken";
+    EXPECT_EQ(do_get(stream, "bytes=0-99")[http::field::connection], "close");
+    EXPECT_EQ(do_head(stream)[http::field::connection], "close");
+    EXPECT_EQ(do_get("/stream/deadbeef/99?token=testtoken")[http::field::connection], "close");
+}
+
 TEST_F(HttpRangeServerTest, UnknownStreamReturns404) {
     auto res = do_get("/stream/deadbeef/99?token=testtoken");
 
