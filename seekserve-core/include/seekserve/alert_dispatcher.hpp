@@ -1,10 +1,11 @@
 #pragma once
 
+#include <atomic>
+#include <condition_variable>
 #include <functional>
-#include <unordered_map>
 #include <mutex>
 #include <thread>
-#include <atomic>
+#include <unordered_map>
 #include <vector>
 
 #include <libtorrent/session.hpp>
@@ -44,6 +45,7 @@ private:
     std::atomic<bool> running_{false};
     std::mutex notify_mu_;
     std::condition_variable notify_cv_;
+    bool signalled_ = false;  // under notify_mu_: alerts to take
 };
 
 } // namespace seekserve

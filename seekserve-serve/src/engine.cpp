@@ -366,7 +366,16 @@ Result<TorrentId> SeekServeEngine::add_torrent(const std::string& uri,
         // Its metadata already in, no alert will look at the marks just
         // saved; one that came before the save found none.
         auto handle = sessions_->get_handle(id);
-        if (handle.is_valid() && keep_private(id, handle)) request_resume_data(handle);
+        if (handle.is_valid()) {
+            keep_private(id, handle);
+            // Asked again now that the torrent has its row: what the alert of
+            // the add asked for may have come back before it, and be written
+            // nowhere. Even if unchanged: that answer took the change with it
+            // (app #578).
+            if (handle.torrent_file()) {
+                request_resume_data(handle, /*flush_to_disk=*/false, /*even_if_unchanged=*/true);
+            }
+        }
     }
     return result;
 }

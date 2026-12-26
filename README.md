@@ -597,7 +597,7 @@ seekserve-*-tests  -->  test executables          (depends on serve + capi)
 |      - includes WebRTC data channels when WebTorrent is ON         |
 |                                                                     |
 |  [2] AlertDispatcher              (dedicated thread)                |
-|      - pop_alerts() loop, 100ms poll                                |
+|      - pop_alerts() at each signal of libtorrent                    |
 |      - dispatches typed handlers                                    |
 |      - handlers must NOT block                                      |
 |      +                                                              |

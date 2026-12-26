@@ -4,6 +4,7 @@ include(GoogleTest)
 
 # --- Unit tests ---
 add_executable(seekserve-unit-tests
+    unit/test_alert_dispatcher.cpp
     unit/test_byte_range_mapper.cpp
     unit/test_piece_availability.cpp
     unit/test_metadata_catalog.cpp
@@ -75,6 +76,7 @@ target_link_libraries(seekserve-integration-tests
     PRIVATE
         seekserve-core
         seekserve-serve
+        unofficial::sqlite3::sqlite3
         GTest::gtest
         GTest::gtest_main
         GTest::gmock

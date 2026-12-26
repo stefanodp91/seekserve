@@ -13,6 +13,7 @@ void AlertDispatcher::start(lt::session& ses) {
 
     ses.set_alert_notify([this]() {
         std::lock_guard lock(notify_mu_);
+        signalled_ = true;
         notify_cv_.notify_one();
     });
 
@@ -37,8 +38,14 @@ void AlertDispatcher::run(lt::session& ses) {
 
     while (running_.load()) {
         {
+            // libtorrent signals only when its queue goes from none to one: a
+            // signal that came during the handlers is remembered here, or its
+            // alert would stay in the queue (app #578). Taken before the
+            // alerts are, so one that comes in between is not lost, and with
+            // the lock let go: libtorrent signals holding its own.
             std::unique_lock lock(notify_mu_);
-            notify_cv_.wait_for(lock, std::chrono::milliseconds(500));
+            notify_cv_.wait(lock, [this] { return signalled_ || !running_.load(); });
+            signalled_ = false;
         }
 
         if (!running_.load()) break;

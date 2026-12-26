@@ -11,10 +11,14 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -26,6 +30,9 @@
 #include <libtorrent/torrent_info.hpp>
 #include <libtorrent/torrent_status.hpp>
 #include <nlohmann/json.hpp>
+#include <spdlog/sinks/sink.h>
+#include <spdlog/spdlog.h>
+#include <sqlite3.h>
 
 #include "seekserve/engine.hpp"
 #include "seekserve/offline_cache.hpp"
@@ -177,6 +184,80 @@ TEST_F(EngineResumeDataTest, WritesTheMetadataOnceItIsKnown) {
     EXPECT_EQ(params.ti->num_pieces(), kPieces);
     EXPECT_TRUE(params.peers.empty());
     EXPECT_TRUE(params.banned_peers.empty());
+}
+
+namespace {
+
+// Holds an add between the torrent in the session and its row in the cache,
+// at the line the session logs there, until its resume data have been written
+// where no row is yet.
+class SaveBeforeTheRow : public spdlog::sinks::sink {
+public:
+    // Every database opened from here on tells of its saves.
+    static std::shared_ptr<SaveBeforeTheRow> install() {
+        save_seen() = false;
+        sqlite3_auto_extension(on_open_entry());
+        auto sink = std::make_shared<SaveBeforeTheRow>();
+        spdlog::default_logger()->sinks().push_back(sink);
+        return sink;
+    }
+    static void remove() {
+        spdlog::default_logger()->sinks().pop_back();
+        sqlite3_cancel_auto_extension(on_open_entry());
+    }
+
+    bool save_came_first() const { return save_came_first_; }
+
+    // No lock here: the thread that saves logs too, meanwhile.
+    void log(const spdlog::details::log_msg& msg) override {
+        const std::string_view text(msg.payload.data(), msg.payload.size());
+        if (text.find("added torrent") == std::string_view::npos) return;
+        save_came_first_ = wait_for([] { return save_seen().load(); });
+    }
+    void flush() override {}
+    void set_pattern(const std::string&) override {}
+    void set_formatter(std::unique_ptr<spdlog::formatter>) override {}
+
+private:
+    static std::atomic<bool>& save_seen() {
+        static std::atomic<bool> seen{false};
+        return seen;
+    }
+    static int on_statement(unsigned, void*, void*, void* sql) {
+        if (std::strstr(static_cast<const char*>(sql), "SET resume_data")) save_seen() = true;
+        return 0;
+    }
+    static int on_open(sqlite3* db, char**, const sqlite3_api_routines*) {
+        return sqlite3_trace_v2(db, SQLITE_TRACE_STMT, on_statement, nullptr);
+    }
+    static void (*on_open_entry())() { return reinterpret_cast<void (*)()>(on_open); }
+
+    std::atomic<bool> save_came_first_{false};
+};
+
+}  // namespace
+
+// The alert of the add asks for the resume data, which may come back before
+// the torrent has its row in the cache: they are written nowhere, and nothing
+// changes after them to ask again (app #578).
+TEST_F(EngineResumeDataTest, MetadataSavedBeforeTheRowIsSavedAgain) {
+    auto torrent = make_torrent(dir_, "a.mkv", 7);
+    // Only the add asks, not the pieces found by the check of the file.
+    fs::remove(dir_ / "engine" / "a.mkv");
+    config_.session.resume_save_interval = std::chrono::seconds(0);
+    auto order = SaveBeforeTheRow::install();
+    {
+        SeekServeEngine engine(config_);
+
+        auto id = engine.add_torrent(torrent);
+        EXPECT_TRUE(id);
+        EXPECT_TRUE(order->save_came_first()) << "not the order this test is about";
+        if (id) {
+            EXPECT_TRUE(wait_for([&] { return !stored(id.value()).empty(); }))
+                << "the lost resume data were not saved again";
+        }
+    }
+    SaveBeforeTheRow::remove();
 }
 
 // Without the switch the engine behaves as before: nothing is kept.

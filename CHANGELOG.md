@@ -23,6 +23,15 @@
   After a format tried again, ▶/⏸ listened to the player that was gone.
 - The subtitles menu no longer lists the torrent's files when there is no `streamUrlBuilder` to open them.
 
+### Fixed — An alert of libtorrent no longer waits half a second (app #578)
+
+- libtorrent signals its alerts only when its queue goes from none to one. A signal that came while the handlers of the
+  alerts before were running woke nobody, and the alert, a piece read for the player too, stayed in the queue until the
+  500 ms of the wait were over. `AlertDispatcher` now remembers the signal, and waits for it with no time limit: no more
+  two wake-ups a second with nothing to do.
+- The resume data asked for when a torrent is added could come back before the torrent had its row in the cache, and be
+  written nowhere. `add_torrent` asks again once the row is there.
+
 ### Fixed — A jump no longer leaves the screen black (app #571)
 
 - Once a file is open, media_kit says it does not load, even when the piece of the starting point is missing. A jump
