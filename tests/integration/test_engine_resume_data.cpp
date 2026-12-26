@@ -30,10 +30,9 @@
 #include <libtorrent/torrent_info.hpp>
 #include <libtorrent/torrent_status.hpp>
 #include <nlohmann/json.hpp>
-#include <spdlog/sinks/sink.h>
-#include <spdlog/spdlog.h>
 #include <sqlite3.h>
 
+#include "held_hooks.hpp"
 #include "seekserve/engine.hpp"
 #include "seekserve/offline_cache.hpp"
 #include "seekserve/session_manager.hpp"
@@ -186,39 +185,37 @@ TEST_F(EngineResumeDataTest, WritesTheMetadataOnceItIsKnown) {
     EXPECT_TRUE(params.banned_peers.empty());
 }
 
+#ifndef SEEKSERVE_SMALL_SQLITE  // it has no sqlite3_trace_v2
 namespace {
 
-// Holds an add between the torrent in the session and its row in the cache,
-// at the line the session logs there, until its resume data have been written
-// where no row is yet.
-class SaveBeforeTheRow : public spdlog::sinks::sink {
+// While it lives, holds an add between the torrent in the session and its row in
+// the cache until its resume data have been written where no row is yet.
+class SaveBeforeTheRow {
 public:
     // Every database opened from here on tells of its saves.
-    static std::shared_ptr<SaveBeforeTheRow> install() {
+    SaveBeforeTheRow() {
         save_seen() = false;
         sqlite3_auto_extension(on_open_entry());
-        auto sink = std::make_shared<SaveBeforeTheRow>();
-        spdlog::default_logger()->sinks().push_back(sink);
-        return sink;
+        holding() = this;
     }
-    static void remove() {
-        spdlog::default_logger()->sinks().pop_back();
+    ~SaveBeforeTheRow() {
+        holding() = nullptr;
         sqlite3_cancel_auto_extension(on_open_entry());
     }
 
     bool save_came_first() const { return save_came_first_; }
 
-    // No lock here: the thread that saves logs too, meanwhile.
-    void log(const spdlog::details::log_msg& msg) override {
-        const std::string_view text(msg.payload.data(), msg.payload.size());
-        if (text.find("added torrent") == std::string_view::npos) return;
-        save_came_first_ = wait_for([] { return save_seen().load(); });
+    static void torrent_added() {
+        if (auto* order = holding().load()) {
+            order->save_came_first_ = wait_for([] { return save_seen().load(); });
+        }
     }
-    void flush() override {}
-    void set_pattern(const std::string&) override {}
-    void set_formatter(std::unique_ptr<spdlog::formatter>) override {}
 
 private:
+    static std::atomic<SaveBeforeTheRow*>& holding() {
+        static std::atomic<SaveBeforeTheRow*> order{nullptr};
+        return order;
+    }
     static std::atomic<bool>& save_seen() {
         static std::atomic<bool> seen{false};
         return seen;
@@ -245,19 +242,18 @@ TEST_F(EngineResumeDataTest, MetadataSavedBeforeTheRowIsSavedAgain) {
     // Only the add asks, not the pieces found by the check of the file.
     fs::remove(dir_ / "engine" / "a.mkv");
     config_.session.resume_save_interval = std::chrono::seconds(0);
-    auto order = SaveBeforeTheRow::install();
+    SaveBeforeTheRow order;
     {
         SeekServeEngine engine(config_);
 
         auto id = engine.add_torrent(torrent);
         EXPECT_TRUE(id);
-        EXPECT_TRUE(order->save_came_first()) << "not the order this test is about";
+        EXPECT_TRUE(order.save_came_first()) << "not the order this test is about";
         if (id) {
             EXPECT_TRUE(wait_for([&] { return !stored(id.value()).empty(); }))
                 << "the lost resume data were not saved again";
         }
     }
-    SaveBeforeTheRow::remove();
 }
 
 namespace {
@@ -308,6 +304,7 @@ TEST_F(EngineResumeDataTest, ATorrentAddedAgainKeepsTheResumeDataItHas) {
     EXPECT_TRUE(decode(stored(id)).have_pieces.all_set());
     EXPECT_EQ(decode(stored(id)).have_pieces.size(), kPieces);
 }
+#endif
 
 // Restored, a torrent has no pieces for libtorrent until it has looked at its
 // files: what is saved in that time keeps the ones it had, whoever asks for
@@ -623,8 +620,24 @@ TEST_F(EngineResumeDataTest, RestartsAgainAndAgain) {
         ASSERT_EQ(engine.list_torrents(), std::vector<std::string>{id}) << "run " << run;
         ASSERT_TRUE(wait_for([&] { return status(engine, id).value("has_metadata", false); }))
             << "run " << run;
-        EXPECT_GE(status(engine, id).value("progress", 0.0), 1.0) << "run " << run;
+        // libtorrent looks at the pieces it is told it has a moment after.
+        EXPECT_TRUE(wait_for([&] { return complete(engine, id); }))
+            << "run " << run << ": " << engine.get_status_json(id);
     }
+}
+
+// An app opened and closed at once, before libtorrent has looked at what the
+// resume data says: what was downloaded is not forgotten.
+TEST_F(EngineResumeDataTest, ClosedBeforeItLookedItForgetsNothing) {
+    auto torrent = make_torrent(dir_, "a.mkv", 7);
+    auto id = first_run(torrent);
+    ASSERT_FALSE(id.empty());
+    fs::remove(torrent);
+
+    for (int run = 0; run < 10; ++run) SeekServeEngine engine(config_);
+
+    SeekServeEngine engine(config_);
+    EXPECT_TRUE(wait_for([&] { return complete(engine, id); })) << engine.get_status_json(id);
 }
 
 // A torrent whose metadata never arrived has resume data too (its hashes and
@@ -811,3 +824,9 @@ TEST_F(EngineResumeDataTest, ARestoredTorrentKeepsTheIdItHad) {
 
 } // namespace
 } // namespace seekserve
+
+void seekserve_test_torrent_added() {
+#ifndef SEEKSERVE_SMALL_SQLITE
+    seekserve::SaveBeforeTheRow::torrent_added();
+#endif
+}

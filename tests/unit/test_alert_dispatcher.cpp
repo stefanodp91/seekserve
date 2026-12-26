@@ -5,6 +5,7 @@
 #include <ctime>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 #include <libtorrent/session.hpp>
 #include <libtorrent/session_params.hpp>
@@ -30,10 +31,13 @@ lt::session_params quiet_session() {
     return lt::session_params(sp);
 }
 
-// One alert in libtorrent's queue when it returns: the second call waits for
-// libtorrent's thread, which has done the first by then.
+// One alert in libtorrent's queue when it returns, of a kind the slim library
+// has too: that of a torrent without hashes, refused. The second call waits
+// for libtorrent's thread, which has done the first by then.
 void queue_an_alert(lt::session& ses) {
-    ses.post_session_stats();
+    lt::add_torrent_params nothing;
+    nothing.save_path = ".";
+    ses.async_add_torrent(std::move(nothing));
     (void)ses.get_settings();
 }
 
@@ -63,7 +67,7 @@ protected:
 
 TEST_F(AlertDispatcherTest, AnAlertThatComesDuringAHandlerIsHandledAtOnce) {
     constexpr int kChain = 20;
-    dispatcher_.on<lt::session_stats_alert>([this](const lt::session_stats_alert&) {
+    dispatcher_.on<lt::add_torrent_alert>([this](const lt::add_torrent_alert&) {
         if (handled_one_more() < kChain) queue_an_alert(session_);
     });
     dispatcher_.start(session_);
@@ -80,8 +84,8 @@ TEST_F(AlertDispatcherTest, AnAlertThatComesDuringAHandlerIsHandledAtOnce) {
 
 TEST_F(AlertDispatcherTest, AnAlertQueuedBeforeTheStartIsHandledAtOnce) {
     constexpr int kStarts = 10;
-    dispatcher_.on<lt::session_stats_alert>(
-        [this](const lt::session_stats_alert&) { handled_one_more(); });
+    dispatcher_.on<lt::add_torrent_alert>(
+        [this](const lt::add_torrent_alert&) { handled_one_more(); });
 
     const auto start = Clock::now();
     for (int i = 1; i <= kStarts; ++i) {
@@ -108,8 +112,8 @@ TEST_F(AlertDispatcherTest, AStopWakesAThreadThatHasNothingToDo) {
 // A signal is taken once: kept, the thread would go round for nothing, a
 // core's worth of it.
 TEST_F(AlertDispatcherTest, AThreadThatHasNothingToDoRests) {
-    dispatcher_.on<lt::session_stats_alert>(
-        [this](const lt::session_stats_alert&) { handled_one_more(); });
+    dispatcher_.on<lt::add_torrent_alert>(
+        [this](const lt::add_torrent_alert&) { handled_one_more(); });
     dispatcher_.start(session_);
     queue_an_alert(session_);
     ASSERT_TRUE(wait_for_handled(1, 5s));

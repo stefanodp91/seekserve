@@ -7,22 +7,19 @@ import 'package:flutter_seekserve/seekserve.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
-import '../theme/ss_theme.dart';
 import 'ss_extra_subtitles.dart';
-import 'ss_player_controls_controller.dart';
 import 'ss_player_diagnostics.dart';
-import 'ss_player_frame.dart';
 import 'ss_player_overlay.dart';
 import 'ss_player_recovery.dart';
+import 'ss_player_start.dart';
+import 'ss_player_view.dart';
 import 'ss_player_unstick.dart';
-import 'ss_player_unstick_of.dart';
 import 'ss_player_timeline.dart';
-import 'ss_player_tracks.dart';
 import 'ss_reopen_memory.dart';
+import 'ss_reopen_queue.dart';
 import 'ss_position_reporter.dart';
 import 'ss_strings.dart';
 import 'ss_subtitle_choice.dart';
-import 'ss_subtitle_put_back.dart';
 
 /// Complete video player widget with overlay controls, seek bar,
 /// buffering indicator, and fullscreen toggle.
@@ -47,10 +44,6 @@ class SsVideoPlayer extends StatefulWidget {
   /// The subtitle files of [torrentFiles] that are not on the device yet:
   /// the menu leaves them out, as choosing one would show nothing.
   final Set<int> pendingSubtitleFiles;
-
-  /// How the menu calls the subtitle files of [torrentFiles], by index: one
-  /// without a name here goes by its file's.
-  final Map<int, SsSubtitleFileName> subtitleFileNames;
 
   /// Called after a seek. Receives the target position.
   final void Function(Duration position)? onSeek;
@@ -114,6 +107,13 @@ class SsVideoPlayer extends StatefulWidget {
   /// subtitles, fullscreen).
   final List<Widget> topBarActions;
 
+  /// Shared text subtitle size. The host owns and disposes the notifier.
+  ///
+  /// The player reads and writes factors from 0.75 to 2.0 in 0.05 steps.
+  /// 1.0 is the default, before applying the platform text scaler.
+  /// If omitted, the choice lasts for the lifetime of this player state.
+  final ValueNotifier<double>? subtitleScale;
+
   /// Subtitle choices the host adds after the tracks and the files.
   final List<SsExtraSubtitle> extraSubtitles;
 
@@ -162,14 +162,6 @@ class SsVideoPlayer extends StatefulWidget {
   /// DEC-669); null, the default, never.
   final Duration? unstickAfter;
 
-  /// Draws the app's own controls in place of the player's; null, the
-  /// default, for the player's own. The player then draws only the film and
-  /// its subtitles: no circle, no panel of a wait, no error and no words,
-  /// not even before there is a film ([SsPlayerControls.phase]). [title],
-  /// [onBack], [topBarActions], [isFullscreen], [onFullscreenToggle] and
-  /// [showStreamUrl] are then the app's own business.
-  final SsPlayerControlsBuilder? controlsBuilder;
-
   const SsVideoPlayer({
     super.key,
     required this.streamUrl,
@@ -177,7 +169,6 @@ class SsVideoPlayer extends StatefulWidget {
     this.isFullscreen = false,
     this.onFullscreenToggle,
     this.torrentFiles = const [],
-    this.subtitleFileNames = const {},
     this.streamUrlBuilder,
     this.onFileSelectRequested,
     this.pendingSubtitleFiles = const {},
@@ -195,6 +186,7 @@ class SsVideoPlayer extends StatefulWidget {
     this.strings = const SsStrings(),
     this.showStreamUrl = true,
     this.topBarActions = const [],
+    this.subtitleScale,
     this.extraSubtitles = const [],
     this.selectedExtraSubtitleId,
     this.onExtraSubtitleSelected,
@@ -207,7 +199,6 @@ class SsVideoPlayer extends StatefulWidget {
     this.onSubtitleHost,
     this.diagnostics,
     this.unstickAfter,
-    this.controlsBuilder,
   });
 
   @override
@@ -226,11 +217,6 @@ class SsVideoPlayer extends StatefulWidget {
 /// media_kit's timeout.
 const String _localNetworkTimeoutSeconds = '0';
 
-bool _isLocalStream(String url) {
-  final host = Uri.tryParse(url)?.host;
-  return host == '127.0.0.1' || host == 'localhost' || host == '::1';
-}
-
 class _SsVideoPlayerState extends State<SsVideoPlayer>
     with WidgetsBindingObserver {
   Player? _player;
@@ -238,23 +224,15 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
   SsPlayerWatch? _watch;
   SsPlayerUnstick? _unstick;
   SsSubtitleHostController? _subtitleHost;
+  final _localSubtitleScale = ValueNotifier<double>(1);
   StreamSubscription<Tracks>? _tracks;
-  SsSubtitlePutBack? _putBack;
-
-  /// The subtitle tracks from a file, as told to the host.
-  Map<String, String> _subtitleFiles = const {};
-
-  /// What the controls read and ask, over each player this widget opens.
-  late final SsPlayerControlsController _controls = SsPlayerControlsController(_controlsConfig());
-
-  /// The film's picture, for the margin of its subtitles.
-  final _video = GlobalKey<VideoState>();
+  String _error = '';
   bool _noVideoFrames = false;
 
   /// Takes away an error of the current [_player] that the video got over
   /// (app BUG-279).
   SsPlayerRecovery _recovery = SsPlayerRecovery();
-  Timer? _formatRetryTimer;
+  SsPlayerStart? _start;
 
   /// Tells the app where the current [_player] is; null without
   /// [SsVideoPlayer.onPosition].
@@ -263,6 +241,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
   /// Where the current [_player] is, without the zeros of a stream opened
   /// again (app BUG-835, BUG-836).
   SsPlayerTimeline? _timeline;
+  SsReopenQueue? _reopens;
 
   /// What a stream opened again keeps of the player before it.
   final _reopenKeeps = SsReopenMemory<({AudioTrack audio, SubtitleTrack subtitle, bool play})>();
@@ -271,15 +250,11 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _controls.bottomInset.addListener(_moveSubtitles);
     _probeAndPlay();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Android may have taken the surface away: media_kit makes another and
-    // seeks to where the film is, which can queue as any seek.
-    if (state == AppLifecycleState.resumed) _unstick?.arm();
     if (state != AppLifecycleState.paused) return;
     if (widget.pauseInBackground) _player?.pause();
     // In the background the app may be killed without another word.
@@ -288,51 +263,57 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
 
   /// Shows [message] and tells the app.
   void _fail(String message) {
-    setState(() => _controls.failed(message));
+    setState(() => _error = message);
     widget.onError?.call(message);
   }
 
   @override
   void didUpdateWidget(SsVideoPlayer old) {
     super.didUpdateWidget(old);
-    _controls.configure(_controlsConfig());
     if (old.streamUrl != widget.streamUrl) {
       _probeAndPlay();
-    } else {
-      // Not while the tree builds: the host may be told of it.
-      scheduleMicrotask(() => _putBack?.changed());
     }
   }
 
   Future<void> _probeAndPlay() async {
-    setState(_controls.opening);
+    _start?.cancel();
+    _disposePlayer();
+    final start = _start = SsPlayerStart();
+    final url = widget.streamUrl;
+    _error = '';
+    _noVideoFrames = false;
 
     // Local files: skip HTTP probe — media_kit handles file:// natively.
-    if (widget.streamUrl.startsWith('file://')) {
-      if (mounted) _startPlayer(widget.streamUrl);
+    if (url.startsWith('file://')) {
+      _startPlayer(url);
       return;
     }
 
     try {
-      final uri = Uri.parse(widget.streamUrl);
-      final client = HttpClient()
-        ..connectionTimeout = const Duration(seconds: 5);
-      final request = await client.openUrl('HEAD', uri);
-      final response = await request.close();
-      final statusCode = response.statusCode;
-      client.close();
-
-      if (!mounted) return;
-
+      final statusCode = await start.probe(
+        url,
+        prepare: Platform.isAndroid ? _createVideo : null,
+      );
+      if (!mounted || start != _start || statusCode == null) return;
       if (statusCode >= 200 && statusCode < 400) {
-        _startPlayer(widget.streamUrl);
+        _startPlayer(url);
       } else {
         _fail(widget.strings.serverError(statusCode));
       }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || start != _start) return;
       _fail(widget.strings.cannotReach(e));
     }
+  }
+
+  VideoController _createVideo() {
+    final diagnostics = widget.diagnostics;
+    final player = diagnostics == null
+        ? Player()
+        : Player(configuration: diagnostics.playerConfiguration);
+    return diagnostics == null
+        ? VideoController(player)
+        : VideoController(player, configuration: diagnostics.videoConfiguration);
   }
 
   void _startPlayer(String url) {
@@ -341,44 +322,42 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     _recovery = SsPlayerRecovery();
 
     final diagnostics = widget.diagnostics;
-    _player = diagnostics == null
-        ? Player()
-        : Player(configuration: diagnostics.playerConfiguration);
-    _videoController = diagnostics == null
-        ? VideoController(_player!)
-        : VideoController(_player!, configuration: diagnostics.videoConfiguration);
+    final video = _videoController = _start?.takePrepared() ?? _createVideo();
+    final player = _player = video.player;
+    bool current() => mounted && identical(player, _player);
     _watch = diagnostics == null
         ? null
-        : SsPlayerWatch(diagnostics, _player!, _videoController!);
+        : SsPlayerWatch(diagnostics, player, video);
     final timeline = _timeline = SsPlayerTimeline(
       startAt: widget.initialPosition,
     );
+    final reopens = _reopens = SsReopenQueue(timeline);
+    unawaited(
+      video.waitUntilFirstFrameRendered.then(
+        (_) {
+          if (current()) _start?.recovered();
+        },
+        onError: (Object _) {},
+      ),
+    );
     // Turned off by the host as «None», not as the person's choice (app DEC-1015).
     _subtitleHost = ssNewSubtitleHost(
-      _PlayerSubtitlePort(_player!, timeline),
+      _PlayerSubtitlePort(player, timeline),
       onTurnedOff: () => widget.onExtraSubtitleCleared?.call(),
       onHost: widget.onSubtitleHost,
     );
-    _controls.attach(_player!, timeline, _subtitleHost!);
     // Only a loaded file's tracks: opening the stream again lists none for
     // a moment (app BUG-828).
-    final putBack = _putBack = SsSubtitlePutBack(
-      wanted: () => widget.initialSubtitle,
-      restorable: _restorable,
-      apply: (choice) => unawaited(_applySubtitle(choice)),
-    );
-    _subtitleFiles = const {};
-    final opened = _player!;
-    unawaited(ssWatchTracksInUse(opened, (inUse) => _heardTracksInUse(opened, inUse)));
-    _tracks = _player!.stream.tracks.listen((tracks) {
-      final subtitles = ssSubtitleTracksToTell(tracks, files: _subtitleFiles);
+    _tracks = player.stream.tracks.listen((tracks) {
+      if (!current() || reopens.superseded) return;
+      final subtitles = ssSubtitleTracksToTell(tracks);
       if (subtitles == null) return;
       widget.onSubtitleTracks?.call(subtitles);
       widget.onAudioTracks?.call(ssAudioTrackInfos(tracks.audio));
-      putBack.loaded();
     });
+    unawaited(_putBackSubtitle(player));
     final watch = _watch;
-    _unstick = _unstickFor(url, _player!, _videoController!, watch, timeline);
+    _unstick = _unstickFor(url, player, video, watch, timeline);
 
     // A new player starts again from the initial position: what the one
     // before said no longer counts.
@@ -390,58 +369,61 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
                 widget.onPosition?.call(position, duration),
           );
     _positions = positions;
-    _player!.stream.position.listen(timeline.heardPosition);
-    _player!.stream.duration.listen(timeline.heardDuration);
+    player.stream.position.listen(timeline.heardPosition);
+    player.stream.duration.listen(timeline.heardDuration);
     timeline.positions.listen((p) {
       positions?.update(position: p);
       // The video moved on after an error: the error was not the end of
       // it, such as a hardware decoder that did not open (app BUG-279).
-      if (_recovery.moved(p) && mounted && _controls.error.value != null) {
-        setState(_controls.recovered);
+      if (_recovery.moved(p) && mounted && _error.isNotEmpty) {
+        setState(() => _error = '');
       }
     });
     timeline.durations.listen((d) => positions?.update(duration: d));
-    _player!.stream.completed.listen((completed) {
-      if (completed && mounted) widget.onCompleted?.call();
+    player.stream.completed.listen((completed) {
+      if (completed && current() && !reopens.superseded) widget.onCompleted?.call();
     });
 
-    _player!.stream.error.listen((err) {
+    player.stream.error.listen((err) {
+      if (!current() || reopens.superseded) return;
       watch?.error(err);
-      if (!mounted) return;
       // "Failed to recognize file format" means the torrent hasn't buffered
-      // enough data yet. Retry silently after 4 seconds.
+      // enough data yet. Let the current opening schedule its retry.
       if (ssIsFormatNotReady(err)) {
-        _formatRetryTimer?.cancel();
-        _formatRetryTimer = Timer(const Duration(seconds: 4), () {
-          if (mounted) _startPlayer(url);
+        _start?.retry(() {
+          if (current()) _startPlayer(url);
         });
         return;
       }
       _recovery.failed();
       _fail(widget.strings.playerError(err));
     });
-    _player!.stream.width.listen((w) {
-      if (w != null && w > 0 && _noVideoFrames && mounted) {
+    player.stream.buffering.listen((buffering) {
+      if (current()) widget.onBufferingChanged?.call(buffering);
+    });
+    player.stream.width.listen((w) {
+      if (w != null && w > 0 && _noVideoFrames && current()) {
         setState(() => _noVideoFrames = false);
       }
     });
     // iOS simulator: detect missing video frames after 4s.
     if (Platform.isIOS) {
       Future.delayed(const Duration(seconds: 4), () {
-        if (!mounted || _player == null) return;
-        final w = _player!.state.width;
+        if (!current()) return;
+        final w = player.state.width;
         if (w == null || w == 0) {
           setState(() => _noVideoFrames = true);
         }
       });
     }
 
-    unawaited(_open(_player!, url, watch));
+    unawaited(_open(player, url, watch));
     if (mounted) setState(() {});
   }
 
-  /// The unstick of [player], for a local stream when the app wants one: it
-  /// opens the stream again ([_reopenAt]) and says when the film stands.
+  /// The unstick of [player], for a local stream when the app wants one:
+  /// armed at the first frame, it opens the stream again where the player
+  /// is ([_reopenAt]).
   SsPlayerUnstick? _unstickFor(
     String url,
     Player player,
@@ -450,41 +432,50 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     SsPlayerTimeline timeline,
   ) {
     final after = widget.unstickAfter;
-    if (after == null || !_isLocalStream(url)) return null;
-    bool isMine() => mounted && identical(player, _player);
-    return ssUnstickOf(
-      player,
-      video,
+    final platform = player.platform;
+    if (after == null || !ssIsLoopback(Uri.tryParse(url)) || platform is! NativePlayer) {
+      return null;
+    }
+    final unstick = SsPlayerUnstick(
       after: after,
-      onStuck: (target) {
-        if (!isMine()) return;
-        // Where it was asked or, for none, where the player is or goes.
-        final to = target ?? timeline.position;
-        watch?.unstuck(to);
-        unawaited(_reopenAt(to));
-      },
-      onLoading: (loading) {
-        if (isMine()) _controls.stands(loading);
+      read: () => ssReadPlayerMotion(
+        (name) => platform.getProperty(name, waitForInitialization: false),
+      ),
+      onStuck: () {
+        if (!mounted || !identical(player, _player)) return;
+        watch?.unstuck();
+        // Where the player is or, while it gets there, where it goes.
+        unawaited(_reopenAt(timeline.position));
       },
       onGoing: () {
-        if (isMine()) watch?.going();
+        if (mounted && identical(player, _player)) watch?.going();
       },
     );
+    unawaited(
+      video.waitUntilFirstFrameRendered.then(
+        (_) => unstick.arm(),
+        onError: (Object _) {},
+      ),
+    );
+    return unstick;
   }
 
   /// Disposes the current player, through its [SsPlayerWatch] if any.
   void _disposePlayer() {
-    _controls.detach();
     _unstick?.close();
     _unstick = null;
     unawaited(_tracks?.cancel());
     _tracks = null;
-    _putBack = null;
     _subtitleHost?.dispose();
     _subtitleHost = null;
+    _reopens?.dispose();
+    _reopens = null;
     _timeline?.dispose();
     _timeline = null;
     final player = _player;
+    _player = null;
+    _videoController = null;
+    _positions = null;
     final watch = _watch;
     _watch = null;
     if (player == null) return;
@@ -493,7 +484,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
 
   Future<void> _open(Player player, String url, SsPlayerWatch? watch) async {
     final platform = player.platform;
-    if (platform is NativePlayer && _isLocalStream(url)) {
+    if (platform is NativePlayer && ssIsLoopback(Uri.tryParse(url))) {
       // Read when the stream opens, so it has to be set before open().
       try {
         await platform.setProperty(
@@ -508,7 +499,6 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     final start = widget.initialPosition;
     await player.open(Media(url, start: start > Duration.zero ? start : null));
     watch?.opened();
-    if (mounted && identical(player, _player)) _unstick?.watch();
   }
 
   /// Opens the stream again at [target], keeping the chosen tracks.
@@ -520,53 +510,53 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
   Future<void> _reopenAt(Duration target) async {
     final player = _player;
     final timeline = _timeline;
-    if (player == null || timeline == null || !mounted) return;
+    final reopens = _reopens;
+    if (player == null || timeline == null || reopens == null || !mounted) {
+      return;
+    }
+    _start?.recovered();
     // During another reopen the player is stopped: what that one took.
     final (:audio, :subtitle, :play) = _reopenKeeps.take((
       audio: player.state.track.audio,
       subtitle: player.state.track.subtitle,
       play: player.state.playing,
     ), reopening: timeline.isReopening);
-    // open() stops the player first: its zeros are not a point it was at.
-    final reopen = timeline.reopen(target);
-    _unstick?.reopened();
-    try {
-      await player.open(Media(widget.streamUrl, start: target), play: play);
-    } on AssertionError {
-      return; // disposed meanwhile
-    } finally {
-      timeline.opened(reopen);
-    }
-    if (!mounted || !identical(player, _player)) return;
-    await _restoreTracks(player, audio, subtitle);
+    await reopens.run(
+      target,
+      () => player.open(Media(widget.streamUrl, start: target), play: play),
+      (current) => _restoreTracks(player, audio, subtitle, current),
+    );
   }
 
   /// How long a player waits for the file's tracks before keeping its
   /// default ones.
   static const _tracksTimeout = Duration(seconds: 15);
 
-  /// [choice] as this player can take it now; null when it cannot.
-  SsSubtitleChoice? _restorable(SsSubtitleChoice choice) => ssSubtitleToRestore(
+  /// Puts back [SsVideoPlayer.initialSubtitle] once [player] knows the
+  /// file's tracks.
+  Future<void> _putBackSubtitle(Player player) async {
+    final choice = widget.initialSubtitle;
+    if (choice == null) return;
+    try {
+      final tracks = await player.stream.tracks.firstWhere(ssTracksLoaded).timeout(_tracksTimeout);
+      if (!mounted || !identical(player, _player)) return;
+      final files = [for (final f in widget.torrentFiles) if (f.isSubtitle) f.index];
+      final restored = ssSubtitleToRestore(
         choice,
-        ssSubtitleTrackInfos(_player?.state.tracks.subtitle ?? const []),
-        [for (final f in widget.torrentFiles) if (f.isSubtitle) f.index],
+        ssSubtitleTrackInfos(tracks.subtitle),
+        files,
         pending: widget.pendingSubtitleFiles,
       );
-
-  /// What [player] uses now: the menus tick it, and the host learns which
-  /// tracks come from a file outside the video.
-  void _heardTracksInUse(Player player, SsTracksInUse inUse) {
-    if (!mounted || !identical(player, _player)) return;
-    _controls.heardTracksInUse(inUse);
-    if (mapEquals(inUse.subtitleFiles, _subtitleFiles)) return;
-    _subtitleFiles = inUse.subtitleFiles;
-    final tracks = ssSubtitleTracksToTell(player.state.tracks, files: _subtitleFiles);
-    if (tracks != null) widget.onSubtitleTracks?.call(tracks);
+      if (restored != null) await _applySubtitle(restored);
+    } on TimeoutException {
+      // The file did not load in time: its default subtitle stays.
+    } on StateError {
+      // The player was disposed while waiting.
+    }
   }
 
   /// A subtitle chosen in the menu: on screen, then told to the host.
   Future<void> _chooseSubtitle(SsSubtitleChoice choice) async {
-    _putBack?.chosen();
     await _applySubtitle(choice);
     widget.onSubtitleChosen?.call(choice);
   }
@@ -605,12 +595,14 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     Player player,
     AudioTrack audio,
     SubtitleTrack subtitle,
+    bool Function() current,
   ) async {
     final keepAudio = audio.id != 'auto';
     final keepSubtitle = subtitle.id != 'auto';
     if (!keepAudio && !keepSubtitle) return;
     if (keepSubtitle && (subtitle.id == 'no' || subtitle.uri)) {
       await player.setSubtitleTrack(subtitle);
+      if (!current()) return;
     }
     final embeddedSubtitle = keepSubtitle && subtitle.id != 'no' && !subtitle.uri;
     if (!keepAudio && !embeddedSubtitle) return;
@@ -624,13 +616,13 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
                     t.subtitle.any((s) => s.id == subtitle.id)),
           )
           .timeout(_tracksTimeout);
-      if (!mounted || !identical(player, _player)) return;
+      if (!current()) return;
       if (keepAudio) {
         await player.setAudioTrack(
           tracks.audio.firstWhere((a) => a.id == audio.id),
         );
       }
-      if (embeddedSubtitle) {
+      if (embeddedSubtitle && current()) {
         await player.setSubtitleTrack(
           tracks.subtitle.firstWhere((s) => s.id == subtitle.id),
         );
@@ -642,133 +634,64 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     }
   }
 
-  SsPlayerControlsConfig _controlsConfig() => SsPlayerControlsConfig(
-        strings: widget.strings,
-        torrentStatus: widget.torrentStatus,
-        subtitleFiles: [
-          // Without its address a file cannot be opened.
-          if (widget.streamUrlBuilder != null)
-            for (final file in widget.torrentFiles)
-              if (file.isSubtitle) file,
-        ],
-        subtitleFileUrl: widget.streamUrlBuilder,
-        subtitleFileNames: widget.subtitleFileNames,
-        pendingSubtitleFiles: widget.pendingSubtitleFiles,
-        extraSubtitles: widget.extraSubtitles,
-        selectedExtraSubtitleId: widget.selectedExtraSubtitleId,
-        appWait: widget.appWait,
-        onReopenAt: widget.streamUrl.startsWith('file://') ? null : _reopenAt,
-        onSought: (target) => _unstick?.sought(target),
-        onBuffering: (buffering) {
-          if (mounted) widget.onBufferingChanged?.call(buffering);
-        },
-        onSeek: widget.onSeek,
-        onPlayPause: widget.onPlayPause,
-        onSubtitleChosen: (choice) => unawaited(_chooseSubtitle(choice)),
-      );
-
-  Widget _buildControls(VideoState state) => SsPlayerOverlay(
-        controls: _controls,
-        isFullscreen: widget.isFullscreen,
-        onFullscreenToggle: widget.onFullscreenToggle,
-        title: widget.title,
-        onBack: widget.onBack,
-        strings: widget.strings,
-        topBarActions: widget.topBarActions,
-        subtitleHost: _subtitleHost,
-        appWait: widget.appWait,
-      );
+  Widget _buildControls(VideoState state) {
+    // None only between two players, or after dispose.
+    final timeline = _timeline;
+    if (timeline == null) return const SizedBox.shrink();
+    return SsPlayerOverlay(
+      player: state.widget.controller.player,
+      timeline: timeline,
+      torrentStatus: widget.torrentStatus,
+      error: _error,
+      isFullscreen: widget.isFullscreen,
+      onFullscreenToggle: widget.onFullscreenToggle,
+      torrentFiles: widget.torrentFiles,
+      streamUrlBuilder: widget.streamUrlBuilder,
+      onFileSelectRequested: widget.onFileSelectRequested,
+      pendingSubtitleFiles: widget.pendingSubtitleFiles,
+      onSeek: widget.onSeek,
+      onPlayPause: widget.onPlayPause,
+      title: widget.title,
+      onBack: widget.onBack,
+      onReopenAt: widget.streamUrl.startsWith('file://') ? null : _reopenAt,
+      strings: widget.strings,
+      topBarActions: widget.topBarActions,
+      extraSubtitles: widget.extraSubtitles,
+      selectedExtraSubtitleId: widget.selectedExtraSubtitleId,
+      subtitleHost: _subtitleHost,
+      subtitleScale: widget.subtitleScale ?? _localSubtitleScale,
+      appWait: widget.appWait,
+      onSubtitleChosen: _chooseSubtitle,
+    );
+  }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _formatRetryTimer?.cancel();
+    _start?.cancel();
     // The point reached, before the player that knows it goes.
     _positions?.flush();
     _disposePlayer();
-    _controls.dispose();
+    _localSubtitleScale.dispose();
     super.dispose();
   }
 
-  /// Where the film's own subtitles stand, above what covers the bottom.
-  EdgeInsets get _subtitlePadding => EdgeInsets.fromLTRB(
-        SsSubtitleLine.sideMargin,
-        0,
-        SsSubtitleLine.sideMargin,
-        SsSubtitleLine.bottomMargin + _controls.bottomInset.value,
-      );
-
-  // After the frame: media_kit builds its subtitles again for it. A picture
-  // that comes later takes the margin from its configuration.
-  void _moveSubtitles() => WidgetsBinding.instance
-    ..addPostFrameCallback((_) => _video.currentState?.setSubtitleViewPadding(_subtitlePadding))
-    ..ensureVisualUpdate();
-
-  Widget? _picture(VideoControlsBuilder? controls) => _videoController == null
-      ? null
-      : Video(
-          key: _video,
-          controller: _videoController!,
-          controls: controls,
-          // A host choice draws its own line: the player's subtitles stay hidden.
-          subtitleViewConfiguration: SubtitleViewConfiguration(
-            visible: widget.selectedExtraSubtitleId == null,
-            padding: _subtitlePadding,
-          ),
-        );
-
   @override
   Widget build(BuildContext context) {
-    final builder = widget.controlsBuilder;
-    if (builder == null) return _picture(_buildControls) ?? _withoutFilm(context);
-    return SsPlayerFrame(
-      video: _picture(NoVideoControls),
-      controls: _controls,
-      host: _subtitleHost,
-      builder: builder,
-    );
-  }
+    if (_videoController != null) {
+      return ssPlayerView(_videoController!, _buildControls);
+    }
 
-  /// Before there is a film: the player asks for it, or could not have it.
-  Widget _withoutFilm(BuildContext context) {
-    final theme = SsTheme.of(context);
-    final error = _controls.error.value;
-    return ColoredBox(
-      color: theme.background,
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (error != null) ...[
-                Text(
-                  error,
-                  style: theme.bodyStyle.copyWith(color: theme.error),
-                  textAlign: TextAlign.center,
-                ),
-                if (widget.showStreamUrl) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    widget.streamUrl,
-                    style: theme.monoStyle.copyWith(fontSize: 10),
-                    textAlign: TextAlign.center,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ] else if (_noVideoFrames)
-                Text(
-                  widget.strings.noVideoFrames,
-                  style: theme.captionStyle,
-                  textAlign: TextAlign.center,
-                )
-              else
-                Text(widget.strings.connecting, style: theme.captionStyle),
-            ],
-          ),
-        ),
-      ),
+    return PlayerOpening(
+      onBack: widget.onBack,
+      error: _error,
+      url: widget.showStreamUrl ? widget.streamUrl : null,
+      message: _noVideoFrames ? widget.strings.noVideoFrames : widget.strings.connecting,
+      retry: () {
+        if (_error.isEmpty) return;
+        unawaited(_probeAndPlay());
+        setState(() {});
+      },
     );
   }
 }

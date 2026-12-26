@@ -47,6 +47,7 @@ bool wait_for(Pred done, std::chrono::seconds limit = 10s) {
     return done();
 }
 
+#ifndef SEEKSERVE_SMALL_SQLITE  // it has no sqlite3_trace_v2
 // Stops the write of a reader's progress, in every database opened from here
 // on, until it is let go: a disk that takes its time.
 class HeldProgressWrite {
@@ -93,6 +94,7 @@ private:
     }
     static void (*on_open_entry())() { return reinterpret_cast<void (*)()>(on_open); }
 };
+#endif
 
 class EngineTickTest : public ::testing::Test {
 protected:
@@ -152,6 +154,7 @@ protected:
     SeekServeEngine::Config config_;
 };
 
+#ifndef SEEKSERVE_SMALL_SQLITE  // it has no sqlite3_trace_v2
 // The write of the progress kept the engine's state: a reader's request, the
 // pieces that came and a new file to fetch waited for the disk.
 TEST_F(EngineTickTest, TheStateIsFreeWhileTheProgressIsWritten) {
@@ -174,6 +177,7 @@ TEST_F(EngineTickTest, TheStateIsFreeWhileTheProgressIsWritten) {
     EXPECT_TRUE(asked.get());
     engine.stop_server();
 }
+#endif
 
 TEST_F(EngineTickTest, TheRowOfTheReadersFileSaysWhatItHas) {
     SeekServeEngine engine(config_);
@@ -188,6 +192,7 @@ TEST_F(EngineTickTest, TheRowOfTheReadersFileSaysWhatItHas) {
     engine.stop_server();
 }
 
+#ifndef SEEKSERVE_SMALL_SQLITE  // it has no sqlite3_trace_v2
 // With the state free, the reader whose turn has not come may leave in the
 // middle of the round, its torrent still there.
 TEST_F(EngineTickTest, ReadersMayLeaveInTheMiddleOfTheRound) {
@@ -246,6 +251,7 @@ TEST_F(EngineTickTest, TorrentsMayGoInTheMiddleOfTheRound) {
     write.let_go();
     engine.stop_server();
 }
+#endif
 
 }  // namespace
 }  // namespace seekserve

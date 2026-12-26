@@ -4,6 +4,21 @@ Handoff notes for the work branch, `dev` (until 2026-09-25 `chore/resume-build-r
 register, roadmap) lives in the app repository, `obsidian-eclipse`, in
 `docs/wiki/analyses/resume-guide.md`.
 
+## The state on 2026-12-26
+
+`dev` holds the whole of 0.6.0 (pull request 1, up to `354421f`) and the engine fixes made here up to `4562fad`. Not
+published: `origin/dev` is `30ac539`, which the app pins. **The app cannot move to it yet**: it uses `controlsBuilder`,
+`SsPlayerControls` and `subtitleFileNames`, which the player of 0.6.0 does not have (app #586, the owner's choice).
+
+- libtorrent is `59b9c607b`: `git submodule update extern/libtorrent` after the pull. The patches of the old commit are
+  in its working tree: take them away first (`git -C extern/libtorrent checkout -- .`).
+- A new build folder: vcpkg builds BoringSSL in place of OpenSSL, and spdlog is gone.
+- `seekserve-pending-write-tests` is not in `all`: build it by name.
+- Tests, offline groups only, seen passing in the presets `debug` and `slim`. In `slim` those that watch or refuse SQL
+  statements are left out: its SQLite has neither traces nor triggers.
+- Not tried: a phone, Tor, the Android library. `patches/libtorrent/0010` bounds the requests with fixed times: look at the
+  speed through Tor first.
+
 ## The state on 2026-12-20
 
 Work is on `dev`; `feature/tv-streaming` was brought back to it before 0.3.0. The app pins this repository by commit
@@ -165,6 +180,17 @@ ANDROID_NDK_HOME=~/Library/Android/sdk/ndk/28.2.13676358 VCPKG_ROOT=~/vcpkg ./sc
 `build/debug/tests/seekserve-disk-tests` (18, app #582 and #585; 8 at `a0ff6c4`) is offline too: writes and other work of the disk held back in copies of libtorrent's `mmap_storage.cpp` and `mmap_disk_io.cpp`, made by CMake.
 
 `build/debug` (triplet `arm64-osx`): `cmake --build build/debug`, then `build/debug/tests/seekserve-unit-tests` (389 with the files known to be in place, app #582; 386 with the pieces known to be written, app #582 and #585; 356 with libtorrent brought up to date, app #542; 346 with the libtorrent patches of BUG-898 and BUG-899; 330 with a passenger that leads, app BUG-895; 327 with the marks of a magnet, app WORK-53; 322 with the trackers taken away, app SEC-33; 312 with the passenger's need, app BUG-831; 280 with `ready_bytes`, app WORK-47; 279 with the bytes of a block arriving; 278 with `span_bytes`, app DEC-811; 275 since this branch's `holders`, app BUG-784; 272 since `12e3af5`, app BUG-784; 211 since `c0e3470`, 207 since `45f2289`, 203 since `9b8163a`, 201 since `39d4d73`, 197 since `5aa85a9`, 183 since `b19c45e`, 174 since step 2 of app WORK-37, 138 passed on 2026-09-25, 147 since `387c213`, 156 since `d9b8226`, 158 since `9c39444`, 169 since `ac3c1a0`, 167 since `5a93e9e`), `build/debug/tests/seekserve-capi-tests --gtest_filter='-CApiTest.CreateWithNullConfig:CApiTest.CreateWithEmptyConfig:CApiTest.CreateWithInvalidJson'` (51 with `ss_add_torrent_with_file`, app BUG-887; 50 since `0c82552`; 47 on 2026-12-09; 43 since `6100390`, 42 since step 2 of app WORK-37, 40 since `30b9cf9`, 37 since `3485cd1`, 35 since `e89445c`, 34 since `26ad1da`, 30 since `ecdd17a`: **only with this filter the C API tests stay off the network**, and before `ecdd17a` none of them did; the three left out create an engine with the default config, which has no proxy and restores the torrents of `./seekserve_cache.db`, so run them from an empty folder if at all) and `build/debug/tests/seekserve-integration-tests --gtest_filter='HttpRangeServer*:StressTest.*:TrackerCas.*:HybridTorrent.*:EngineStreaming*:EngineTick*:EngineShare*:EngineFileShare*:EngineResumeData*:MultiFileTorrent.*:PrivateMagnet.*:PassengerLeads.*'` (135 with `EngineResumeDataTrackersTest`, app SEC-33; 123 with the passenger read, app WORK-47; 118 with the subtitle deadline, app DEC-811; 117 with `holders`, app BUG-784; 116 since `12e3af5`, app BUG-784; 106 since `c0e3470`, 105 since `45f2289`, 104 since `a500f97`, 103 since `5aa85a9`, 102 since `b19c45e`, 100 since step 2 of app WORK-37, with `EngineFileShare*`; 97 since `a9f2a7d`, 95 at `30b9cf9`, with `EngineShare*` and `HttpRangeServerLimits*`, both on loopback; 78 since `2760a66`, 77 since `4205c4b`, 74 since `ac3c1a0`, 73 since `3485cd1`, 72 since `e99f321`, 71 since `5a93e9e`, 61 since `fdc2087`, 59 since `abae22e`, with `MultiFileTorrent.*`, which stays on loopback as `HybridTorrent` does and takes about 50 seconds, most of them in tests that slow their download on purpose; 53 since `f2fa8c5`, 52 since `9c39444`, 43 at `d9b8226`, with `EngineResumeData*`; 37 since `387c213` without it: the server tests stay on loopback, `EngineStreaming` uses torrents without trackers behind a proxy on a closed port; before, `TrackerCas.*:HybridTorrent.*`, 3 + 5; `HybridTorrent` stays on loopback: its engine has DHT off and reaches the seeder only through the test's SOCKS5 proxy, which connects only to 127.0.0.1, and the seeder has DHT, LSD, UPnP and NAT-PMP off). Of the C API tests run only the four that stay off the network (proxy on port 0 or no torrent): `build/debug/tests/seekserve-capi-tests --gtest_filter='CApiTest.StartTorrent*:CApiTest.PauseAndStartTorrentOutsideQueue:CApiTest.AddedAgainAfterRemovalGetsItsMetadata'`; the others add the Sintel fixture without a proxy. The other integration tests create libtorrent sessions without a proxy, with the DHT on and announces to the trackers of the Sintel fixture: the app project does not allow BitTorrent traffic from the Mac, so do not run them there.
+
+## Version 0.5.7 (2026-12-25): the slim Android library
+
+What went and why is in the README, "The Slim Android Library". The submodule is at `59b9c607b` of `RC_2_1`.
+- Tried on an Essential PH-1 (Android 15), off the network: 367 unit tests and one skipped, 51 of the C API, 170 of
+  integration (the filter above with `StuckBlocks*:Reannounce.*:UploadTap*`). On the Mac both builds, whole and slim,
+  passed with libtorrent at `f842b09db`; with `59b9c607b` the run was stopped halfway, with no failure until then.
+- Not done: the library inside the app, over downloads already there; iOS after the last changes; the build on a Mac
+  with nothing on it, or an Intel one.
+- `max_storage_bytes` has an effect now: an app that sets it sees the oldest files no longer `offline_ready`.
+- `DELETE /api/torrents/{id}` goes through the engine now (see the review of `6c2decd` below).
 
 ## Version 0.5.6 (2026-12-22): libtorrent brought up to date
 

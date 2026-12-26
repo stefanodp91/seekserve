@@ -1,7 +1,7 @@
 #pragma once
 
-// What the copies of libtorrent's files in seekserve-disk-tests call
-// (tests/CMakeLists.txt); defined with the tests.
+// What the copies of sources in the tests call (tests/CMakeLists.txt); defined
+// with the tests that use them.
 
 // Before a block of `piece` is written.
 void seekserve_test_before_write(int piece);
@@ -9,3 +9,7 @@ void seekserve_test_before_write(int piece);
 void seekserve_test_before_priorities();
 // Before the end of a job that held others back is told.
 void seekserve_test_before_answer();
+
+// seekserve-integration-tests: a torrent added is in the session, and the engine
+// has not written its row yet.
+void seekserve_test_torrent_added();

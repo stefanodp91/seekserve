@@ -1,6 +1,6 @@
 #include "seekserve/alert_dispatcher.hpp"
 
-#include <spdlog/spdlog.h>
+#include "seekserve/logger.hpp"
 
 namespace seekserve {
 
@@ -34,7 +34,7 @@ void AlertDispatcher::stop() {
 }
 
 void AlertDispatcher::run(lt::session& ses) {
-    spdlog::debug("AlertDispatcher: started");
+    logger::debug("AlertDispatcher: started");
 
     while (running_.load()) {
         {
@@ -60,14 +60,15 @@ void AlertDispatcher::run(lt::session& ses) {
                 try {
                     it->second(alert);
                 } catch (const std::exception& e) {
-                    spdlog::error("AlertDispatcher: handler exception for alert type {}: {}",
+                    logger::error("AlertDispatcher: handler exception for alert type {}: {}",
                                   alert->type(), e.what());
                 }
             }
         }
     }
 
-    spdlog::debug("AlertDispatcher: stopped");
+    ses.set_alert_notify({});
+    logger::debug("AlertDispatcher: stopped");
 }
 
 } // namespace seekserve

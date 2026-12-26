@@ -1,424 +1,628 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_seekserve/seekserve.dart';
-import 'package:flutter_seekserve_ui/flutter_seekserve_ui.dart';
-import 'package:flutter_seekserve_ui/src/player/ss_player_controls_controller.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_seekserve/seekserve.dart' show TorrentStatus;
+import 'package:flutter_seekserve_ui/src/player/ss_extra_subtitles.dart';
+import 'package:flutter_seekserve_ui/src/player/ss_hold_button.dart';
+import 'package:flutter_seekserve_ui/src/atoms/ss_slider.dart';
+import 'package:flutter_seekserve_ui/src/player/ss_seek_controls.dart';
 import 'package:flutter_seekserve_ui/src/player/ss_player_overlay.dart';
+import 'package:flutter_seekserve_ui/src/player/ss_player_timeline.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
 
-import 'support/fake_player.dart';
-
-/// Icons as the controls draw them.
-const _back = IconData(0xe092, fontFamily: 'MaterialIcons');
-const _playArrow = IconData(0xe4cb, fontFamily: 'MaterialIcons');
-const _pause = IconData(0xe47c, fontFamily: 'MaterialIcons');
-const _replay10 = IconData(0xe524, fontFamily: 'MaterialIcons');
-const _forward10 = IconData(0xe2c5, fontFamily: 'MaterialIcons');
-const _audio = IconData(0xe0b6, fontFamily: 'MaterialIcons');
-const _subtitles = IconData(0xe619, fontFamily: 'MaterialIcons');
-
-const _length = Duration(minutes: 100);
-const _minute = Duration(minutes: 1);
-
-/// The controls over a [FakePlayer], with what they told their owner.
-class _Bench {
-  _Bench({FakePlayer? player, this.canReopen = true}) : player = player ?? FakePlayer();
-
-  final FakePlayer player;
-  final bool canReopen;
-  final timeline = SsPlayerTimeline();
-  late final host = SsSubtitleHostController(FakePlayerPort(player));
-  late final SsPlayerControlsController controls;
-
+class _Platform extends PlatformPlayer {
+  _Platform() : super(configuration: const PlayerConfiguration());
   final seeks = <Duration>[];
-  final reopens = <Duration>[];
-  final plays = <bool>[];
-  final chosen = <SsSubtitleChoice>[];
 
-  Future<void> open(
-    WidgetTester tester, {
-    List<SsExtraSubtitle> extras = const [],
-    String? selectedExtra,
-    List<FileInfo> files = const [],
-    ValueNotifier<SsHold?>? appWait,
-    String? error,
-    VoidCallback? onBack,
-  }) async {
-    player.stream.position.listen(timeline.heardPosition);
-    player.stream.duration.listen(timeline.heardDuration);
-    if (player.state.duration > Duration.zero) timeline.heardDuration(player.state.duration);
-    if (player.state.position > Duration.zero) timeline.heardPosition(player.state.position);
-    controls = SsPlayerControlsController(SsPlayerControlsConfig(
-      subtitleFiles: files,
-      onSeek: seeks.add,
-      onPlayPause: ({required bool isPlaying}) => plays.add(isPlaying),
-      onReopenAt: canReopen
-          ? (target) async {
-              reopens.add(target);
-              timeline.reopen(target);
-            }
-          : null,
-      extraSubtitles: extras,
-      selectedExtraSubtitleId: selectedExtra,
-      appWait: appWait,
-      onSubtitleChosen: chosen.add,
-    ))
-      ..attach(player, timeline, host)
-      ..error.value = error;
-    await tester.pumpWidget(MaterialApp(
-      home: SsPlayerOverlay(
-        controls: controls,
-        title: 'A film',
-        onBack: onBack,
-        subtitleHost: host,
-        appWait: appWait,
-      ),
-    ));
-  }
+  @override
+  Future<void> seek(Duration duration) async => seeks.add(duration);
+
+  void emitPlaying(bool value) => playingController.add(value);
 }
 
-/// Whether the controls take a tap and show.
-bool _shown(WidgetTester tester) => tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity == 1;
+class _Counts {
+  int overlay = 0;
+  int slider = 0;
+  int tracks = 0;
+  int boolStream = 0;
 
-/// A place of the video without any button.
-Future<void> _tapVideo(WidgetTester tester) => tester.tapAt(const Offset(80, 200));
+  _Counts() {
+    final old = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, builtOnce) {
+      old?.call(element, builtOnce);
+      final widget = element.widget;
+      if (widget is SsPlayerOverlay) overlay++;
+      if (widget is SsSlider) slider++;
+      if (widget is StreamBuilder<Tracks>) tracks++;
+      if (widget is StreamBuilder<bool>) boolStream++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = old);
+  }
 
-/// The end of the timers the controls leave behind.
-Future<void> _end(WidgetTester tester) async {
-  await tester.pumpWidget(const SizedBox.shrink());
-  await tester.pump(const Duration(seconds: 10));
+  @override
+  String toString() =>
+      'overlay=$overlay tracks=$tracks slider=$slider boolStream=$boolStream';
 }
 
 void main() {
-  group('a jump', () {
-    testWidgets('of ten seconds is a seek from where the film is, told to the app', (tester) async {
-      final b = _Bench(player: FakePlayer(position: _minute, duration: _length));
-      await b.open(tester);
-      await tester.tap(find.byIcon(_forward10));
-      expect(b.player.asked, ['seek 01:10']);
-      expect(b.seeks, [const Duration(seconds: 70)]);
-      expect(b.reopens, isEmpty);
-      await tester.tap(find.byIcon(_replay10));
-      expect(b.player.asked.last, 'seek 00:50');
-      await _end(tester);
-    });
+  late _Platform platform;
+  late SsPlayerTimeline timeline;
+  late List<Duration> events;
+  late List<Duration> reopened;
 
-    testWidgets('while the film waits for its data opens the stream again there', (tester) async {
-      final b = _Bench(player: FakePlayer(position: _minute, duration: _length));
-      await b.open(tester);
-      b.player.saysBuffering(true);
-      await tester.tap(find.byIcon(_forward10));
-      expect(b.reopens, [const Duration(seconds: 70)]);
-      expect(b.player.asked, isEmpty);
-      expect(b.seeks, [const Duration(seconds: 70)]);
-      // The stream is still opening: media_kit does not say it buffers, and
-      // the second tap counts from where the film goes.
-      b.player.saysBuffering(false);
-      await tester.tap(find.byIcon(_forward10));
-      expect(b.reopens.last, const Duration(seconds: 80));
-      expect(b.player.asked, isEmpty);
-      await _end(tester);
-    });
-
-    testWidgets('of a file on the phone is always a seek', (tester) async {
-      final b = _Bench(player: FakePlayer(position: _minute, duration: _length), canReopen: false);
-      await b.open(tester);
-      b.player.saysBuffering(true);
-      await tester.tap(find.byIcon(_forward10));
-      expect(b.player.asked, ['seek 01:10']);
-      await _end(tester);
-    });
-
-    testWidgets('never goes before the beginning nor after the end', (tester) async {
-      final b = _Bench(player: FakePlayer(position: const Duration(seconds: 4), duration: _length));
-      await b.open(tester);
-      await tester.tap(find.byIcon(_replay10));
-      expect(b.seeks.last, Duration.zero);
-      b.player.saysPosition(_length - const Duration(seconds: 3));
-      await tester.tap(find.byIcon(_forward10));
-      expect(b.seeks.last, _length);
-      await _end(tester);
-    });
-  });
-
-  group('the seek bar', () {
-    testWidgets('dragged says the time under the finger and jumps once, at the end', (tester) async {
-      final b = _Bench(player: FakePlayer(position: _minute, duration: _length));
-      await b.open(tester);
-      final bar = tester.getRect(find.byType(SsSlider));
-      final finger = await tester.startGesture(bar.centerLeft + const Offset(2, 0));
-      await finger.moveTo(bar.center - Offset(bar.width / 4, 0));
-      await tester.pump();
-      await finger.moveTo(bar.center);
-      await tester.pump();
-      expect(find.text('50:00'), findsOneWidget);
-      expect(b.seeks, isEmpty);
-      await finger.up();
-      await tester.pump();
-      expect(b.seeks, [const Duration(minutes: 50)]);
-      // The point stays until the player gets there, then the film's own.
-      expect(find.text('50:00'), findsOneWidget);
-      b.player.saysPosition(const Duration(minutes: 49));
-      await tester.pump(const Duration(milliseconds: 900));
-      expect(find.text('50:00'), findsOneWidget);
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(find.text('49:00'), findsOneWidget);
-      await _end(tester);
-    });
-
-    testWidgets('taken again right after the release keeps the finger\'s time', (tester) async {
-      final b = _Bench(player: FakePlayer(position: _minute, duration: _length));
-      await b.open(tester);
-      final bar = tester.getRect(find.byType(SsSlider));
-      await tester.tapAt(bar.center);
-      await tester.pump(const Duration(milliseconds: 500));
-      final finger = await tester.startGesture(bar.centerLeft + const Offset(2, 0));
-      await finger.moveTo(bar.center - Offset(bar.width / 4, 0));
-      await tester.pump(const Duration(milliseconds: 700));
-      expect(find.text('25:00'), findsOneWidget);
-      await finger.up();
-      expect(b.seeks, [const Duration(minutes: 50), const Duration(minutes: 25)]);
-      await _end(tester);
-    });
-
-    testWidgets('stays at the start while the length is not known', (tester) async {
-      final b = _Bench(player: FakePlayer(position: _minute));
-      await b.open(tester);
-      expect(tester.widget<SsSlider>(find.byType(SsSlider)).value, 0);
-      b.player.saysDuration(_length);
-      await tester.pump();
-      final bar = tester.widget<SsSlider>(find.byType(SsSlider));
-      expect(bar.value, _minute.inMilliseconds);
-      expect(bar.max, _length.inMilliseconds);
-      expect(find.text(formatDuration(_length)), findsOneWidget);
-      await _end(tester);
-    });
-  });
-
-  group('▶ and ⏸', () {
-    testWidgets('play and pause the film and tell the app', (tester) async {
-      final b = _Bench();
-      await b.open(tester);
-      expect(find.byIcon(_pause), findsNWidgets(2));
-      await tester.tap(find.byIcon(_pause).first);
-      await tester.pump();
-      expect(b.player.asked, ['playOrPause']);
-      expect(b.plays, [false]);
-      await tester.tap(find.byIcon(_playArrow).last);
-      await tester.pump();
-      expect(b.plays, [false, true]);
-      expect(find.byIcon(_pause), findsNWidgets(2));
-      await _end(tester);
-    });
-
-    testWidgets('during a hold of the host are the person\'s pause, the film never let go', (tester) async {
-      final b = _Bench();
-      await b.open(tester);
-      b.host.hold(const SsHold(message: 'Preparing the subtitles', panel: false));
-      await tester.pump();
-      b.player.asked.clear();
-      // The one of the row below; the big one gives way to the hold's own.
-      expect(find.byType(SsHoldButton), findsNWidgets(2));
-      await tester.tap(find.byType(SsHoldButton).last);
-      await tester.pump();
-      expect(b.host.holdPaused.value, isTrue);
-      expect(b.player.asked, isEmpty);
-      expect(b.plays, isEmpty);
-      await tester.tap(find.byType(SsHoldButton).last);
-      expect(b.host.holdPaused.value, isFalse);
-      expect(b.player.asked, isEmpty);
-      // The hold ends: the film goes on by itself.
-      b.host.hold(null);
-      expect(b.player.asked, ['play']);
-      await _end(tester);
-    });
-
-    testWidgets('during a wait of the app play and pause the film', (tester) async {
-      final wait = ValueNotifier<SsHold?>(const SsHold(message: 'Loading', panel: false));
-      final b = _Bench();
-      await b.open(tester, appWait: wait);
-      await tester.tap(find.byType(SsHoldButton).last);
-      expect(b.player.asked, ['playOrPause']);
-      expect(b.plays, [false]);
-      await _end(tester);
-    });
-  });
-
-  group('the controls', () {
-    testWidgets('go after four seconds, and a tap brings them back', (tester) async {
-      final b = _Bench(player: FakePlayer(position: _minute, duration: _length));
-      await b.open(tester);
-      await tester.pump(const Duration(milliseconds: 3900));
-      expect(_shown(tester), isTrue);
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(_shown(tester), isFalse);
-      await tester.pumpAndSettle();
-      // Hidden, their buttons take no tap: it brings them back.
-      await tester.tap(find.byIcon(_forward10), warnIfMissed: false);
-      await tester.pump();
-      expect(b.seeks, isEmpty);
-      expect(_shown(tester), isTrue);
-      await _tapVideo(tester);
-      await tester.pump();
-      expect(_shown(tester), isFalse);
-      // Brought back, they go by themselves again.
-      await _tapVideo(tester);
-      await tester.pump(const Duration(milliseconds: 4100));
-      expect(_shown(tester), isFalse);
-      await _end(tester);
-    });
-
-    // Three seconds, a touch, three more and they are there; then they go.
-    final touches = <String, Future<void> Function(WidgetTester tester)>{
-      '+10': (tester) => tester.tap(find.byIcon(_forward10)),
-      '⏸': (tester) => tester.tap(find.byIcon(_pause).first),
-      'back': (tester) => tester.tap(find.byIcon(_back)),
-      'a menu closed': (tester) async {
-        await tester.tap(find.byIcon(_audio));
-        await tester.pumpAndSettle();
-        await tester.pump(const Duration(seconds: 3));
-        tester.widget<SsTrackSelector>(find.byType(SsTrackSelector)).onSelected('1');
-        await tester.pump();
-      },
-      'the end of a drag': (tester) async {
-        final finger = await tester.startGesture(tester.getCenter(find.byType(SsSlider)));
-        await finger.moveBy(const Offset(40, 0));
-        await tester.pump(const Duration(seconds: 3));
-        await finger.up();
-      },
-    };
-    for (final MapEntry(key: name, value: touch) in touches.entries) {
-      testWidgets('stay four seconds more after $name', (tester) async {
-        final b = _Bench(
-          player: FakePlayer(
-            position: _minute,
-            duration: _length,
-            audio: const [AudioTrack('1', null, 'eng'), AudioTrack('2', null, 'ita')],
+  Future<void> mount(
+    WidgetTester tester, {
+    bool fullscreen = false,
+    ValueNotifier<SsHold?>? wait,
+    bool large = false,
+  }) async {
+    timeline = SsPlayerTimeline()
+      ..heardDuration(const Duration(minutes: 10))
+      ..heardPosition(const Duration(seconds: 5));
+    platform = _Platform();
+    events = [];
+    reopened = [];
+    final player = Player(platformPlayer: platform);
+    addTearDown(timeline.dispose);
+    final subtitleScale = ValueNotifier<double>(1);
+    addTearDown(subtitleScale.dispose);
+    addTearDown(player.dispose);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: MediaQuery(
+          data: MediaQueryData(
+            padding: large
+                ? const EdgeInsets.only(left: 24, right: 24, bottom: 16)
+                : EdgeInsets.zero,
+            textScaler: TextScaler.linear(large ? 2 : 1),
           ),
-        );
-        await b.open(tester, onBack: () {});
-        await tester.pump(const Duration(seconds: 3));
-        await touch(tester);
-        await tester.pump(const Duration(milliseconds: 3900));
-        expect(_shown(tester), isTrue);
-        await tester.pump(const Duration(milliseconds: 200));
-        expect(_shown(tester), isFalse);
-        await _end(tester);
-      });
-    }
+          child: SsPlayerOverlay(
+            title: large
+                ? 'A long title that wraps well beyond the screen'
+                : null,
+            onBack: large ? () {} : null,
+            topBarActions: large
+                ? const [SizedBox.square(dimension: 48)]
+                : const [],
+            player: player,
+            isFullscreen: fullscreen,
+            appWait: wait,
+            torrentStatus: fullscreen ? TorrentStatus.fromJson({}) : null,
+            onFullscreenToggle: () {},
+            timeline: timeline,
+            subtitleScale: subtitleScale,
+            onSeek: events.add,
+            onReopenAt: (target) async => reopened.add(target),
+            onSubtitleChosen: (_) async {},
+          ),
+        ),
+      ),
+    );
+  }
 
-    testWidgets('go also with the film paused, today', (tester) async {
-      final b = _Bench(player: FakePlayer(playing: false));
-      await b.open(tester);
-      await tester.pump(const Duration(milliseconds: 4100));
-      expect(_shown(tester), isFalse);
-      await _end(tester);
-    });
+  SsSlider slider(WidgetTester tester) =>
+      tester.widget<SsSlider>(find.byType(SsSlider));
 
-    testWidgets('say the title and the error, and go back', (tester) async {
-      var backs = 0;
-      final b = _Bench();
-      await b.open(tester, error: 'It broke', onBack: () => backs++);
-      expect(find.text('A film'), findsOneWidget);
-      expect(find.text('It broke'), findsOneWidget);
-      await tester.tap(find.byIcon(_back));
-      expect(backs, 1);
-      await _end(tester);
-    });
-  });
+  Future<TestGesture> startDrag(WidgetTester tester) async {
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(SsSlider)),
+    );
+    await gesture.moveBy(const Offset(30, 0));
+    await tester.pump();
+    return gesture;
+  }
 
-  group('the tracks', () {
-    const english = AudioTrack('1', 'English 5.1', 'eng');
-    const italian = AudioTrack('2', null, 'ita');
-    const subtitle = SubtitleTrack('3', 'Forced', 'ita');
-
-    testWidgets('no buttons without any, and they come with the file\'s', (tester) async {
-      final b = _Bench();
-      await b.open(tester);
-      expect(find.byIcon(_audio), findsNothing);
-      expect(find.byIcon(_subtitles), findsNothing);
-      b.player.saysTracks(audio: const [english, italian], subtitles: const [subtitle]);
-      await tester.pump();
-      expect(find.byIcon(_audio), findsOneWidget);
-      expect(find.byIcon(_subtitles), findsOneWidget);
-      await _end(tester);
-    });
-
-    testWidgets('an audio chosen in the menu goes to the player', (tester) async {
-      final b = _Bench(player: FakePlayer(audio: const [english, italian]));
-      await b.open(tester);
-      await tester.tap(find.byIcon(_audio));
-      await tester.pumpAndSettle();
-      final menu = tester.widget<SsTrackSelector>(find.byType(SsTrackSelector));
-      expect([for (final o in menu.options) o.id], ['no', '1', '2']);
-      expect(menu.selectedId, isNull, reason: 'the player has not said which');
-      menu.onSelected('2');
-      await tester.pumpAndSettle();
-      expect(b.player.asked, ['audio 2']);
-      await _end(tester);
-    });
-
-    testWidgets('the subtitles menu says the one in use, and the choice goes to its owner', (tester) async {
-      final b = _Bench(player: FakePlayer(subtitles: const [subtitle]));
-      await b.open(
-        tester,
-        extras: const [SsExtraSubtitle(id: 'translated', label: 'Italian (translated)')],
-        files: const [FileInfo(index: 7, path: 'a/film.srt', size: 10)],
-      );
-      Future<SsTrackSelector> menu() async {
-        await tester.tap(find.byIcon(_subtitles));
-        await tester.pumpAndSettle();
-        return tester.widget<SsTrackSelector>(find.byType(SsTrackSelector));
+  testWidgets(
+    '60 drag frames update the preview without rebuilding the controls',
+    (tester) async {
+      await mount(tester);
+      final drag = await startDrag(tester);
+      final counts = _Counts();
+      for (var i = 1; i <= 60; i++) {
+        await drag.moveBy(const Offset(3, 0));
+        await tester.pump(const Duration(milliseconds: 16));
       }
+      debugPrint('drag 60: $counts');
+      expect(counts.slider, 60);
+      expect(counts.boolStream, 0);
+      expect(platform.seeks, isEmpty);
+      final target = Duration(milliseconds: slider(tester).value.toInt());
+      expect(target, greaterThan(const Duration(minutes: 5)));
+      await drag.up();
+      await tester.pump();
+      expect(events, [target]);
+      expect(platform.seeks, [target]);
+      expect(reopened, isEmpty);
+      timeline.heardPosition(const Duration(seconds: 458));
+      await tester.pump(const Duration(seconds: 1));
+      expect(slider(tester).value, 458000);
+      await tester.pumpWidget(const SizedBox());
+      expect(counts.overlay, 0);
+      expect(counts.tracks, 0);
+    },
+  );
 
-      var open = await menu();
-      expect([for (final o in open.options) o.id], ['off', 'extra:translated', 'embedded:3', 'external:7']);
-      expect(open.selectedId, isNull, reason: 'the player has not said which');
-      open.onSelected('embedded:3');
-      await tester.pumpAndSettle();
-      expect((b.chosen.single as SsSubtitleEmbedded).id, '3');
-      await b.player.setSubtitleTrack(subtitle);
-      await tester.tap(find.byIcon(_subtitles));
-      await tester.pumpAndSettle();
-      open = tester.widget<SsTrackSelector>(find.byType(SsTrackSelector));
-      expect(open.selectedId, 'embedded:3');
-      open.onSelected('extra:translated');
-      await tester.pumpAndSettle();
-      expect((b.chosen.last as SsSubtitleExtra).id, 'translated');
-      await _end(tester);
-    });
+  testWidgets(
+    'hidden controls retain a working slider without rebuilding on 60 position events',
+    (tester) async {
+      await mount(tester);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(milliseconds: 300));
+      final counts = _Counts();
+      for (var i = 1; i <= 60; i++) {
+        timeline.heardPosition(Duration(seconds: i + 5));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      debugPrint('hidden 60: $counts');
+      final hiddenBuilds = counts.slider;
+      timeline.heardDuration(const Duration(minutes: 12));
+      await tester.pump();
+      expect(slider(tester).max, 720000);
+      // The callback records a newer request. The simulated backend has
+      // not accepted it yet, so the timeline still targets 92 seconds.
+      timeline.reopen(const Duration(seconds: 92));
+      slider(tester).onChangeEnd!(93000);
+      await tester.pump();
+      expect(reopened, [const Duration(seconds: 93)]);
+      expect(events, reopened);
+      expect(platform.seeks, isEmpty);
+      await tester.tapAt(const Offset(20, 200));
+      await tester.pump();
+      expect(slider(tester).value, 92000);
+      await tester.pumpWidget(const SizedBox());
+      expect(hiddenBuilds, 0);
+    },
+  );
 
-    testWidgets('with a choice of the host the menu says that one', (tester) async {
-      final b = _Bench(player: FakePlayer(subtitles: const [subtitle]));
-      await b.player.setSubtitleTrack(subtitle);
-      await b.open(
-        tester,
-        extras: const [SsExtraSubtitle(id: 'translated', label: 'Italian (translated)')],
-        selectedExtra: 'translated',
+  testWidgets(
+    'play transitions do not rebuild the transport stream separately',
+    (tester) async {
+      await mount(tester);
+      final counts = _Counts();
+      for (var i = 0; i < 10; i++) {
+        platform.emitPlaying(i.isEven);
+        await tester.pump();
+        await tester.pump();
+        final icon = i.isEven
+            ? const IconData(0xe47c, fontFamily: 'MaterialIcons')
+            : const IconData(0xe4cb, fontFamily: 'MaterialIcons');
+        expect(find.byIcon(icon), findsOneWidget);
+      }
+      debugPrint('playing 10: $counts');
+      await tester.pumpWidget(const SizedBox());
+      expect(counts.boolStream, 0);
+    },
+  );
+
+  testWidgets(
+    'a held drag keeps controls visible and a cancelled drag restores the actual position',
+    (tester) async {
+      await mount(tester);
+      final drag = await startDrag(tester);
+      await tester.pump(const Duration(seconds: 5));
+      final visible = tester
+          .widget<AnimatedOpacity>(find.byType(AnimatedOpacity))
+          .opacity;
+      await drag.cancel();
+      await tester.pump();
+      expect(events, isEmpty);
+      expect(slider(tester).value, 5000);
+      expect(visible, 1);
+      await tester.tap(find.byType(SsSlider));
+      await tester.pump();
+      expect(platform.seeks, hasLength(1));
+      expect(events, platform.seeks);
+      await tester.pump(const Duration(seconds: 4));
+      expect(
+        tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+        0,
       );
-      await tester.tap(find.byIcon(_subtitles));
-      await tester.pumpAndSettle();
-      expect(tester.widget<SsTrackSelector>(find.byType(SsTrackSelector)).selectedId, 'extra:translated');
-      await _end(tester);
-    });
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  const length = Duration(hours: 1, minutes: 48);
+  const point = Duration(minutes: 42, seconds: 16);
+  Future<void> film(
+    WidgetTester tester, {
+    Duration duration = length,
+    Duration at = point,
+    Size size = const Size(390, 844),
+  }) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await mount(tester);
+    timeline.heardDuration(duration);
+    timeline.heardPosition(at);
+    await tester.pump();
+  }
+
+  Offset thumb(WidgetTester tester) {
+    final box = tester.getRect(find.byType(SsSlider));
+    final bar = slider(tester);
+    return box.centerLeft + Offset(box.width * bar.value / bar.max, 0);
+  }
+
+  for (final fine in [false, true]) {
+    testWidgets(
+      '${fine ? "fine" : "normal"} release drops the panel immediately, keeps the thumb and allows a second grab',
+      (tester) async {
+        await film(tester);
+        final control = tester.element(find.byType(SsSlider));
+        final drag = await tester.startGesture(thumb(tester));
+        if (fine) await drag.moveBy(const Offset(0, -44));
+        await drag.moveBy(const Offset(40, 0));
+        await tester.pump();
+        final target = slider(tester).value;
+        final hint = find.text(fine ? 'Fine seeking' : 'Slide up to fine-tune');
+        expect(hint, findsOneWidget);
+        // No move between the last preview frame and finger up.
+        await drag.up();
+        await tester.pump();
+        expect(
+          hint,
+          findsNothing,
+          reason: 'release must remove the preview panel',
+        );
+        expect(slider(tester).value, target);
+        expect(events, [Duration(milliseconds: target.round())]);
+        timeline.heardPosition(const Duration(minutes: 43));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(slider(tester).value, target);
+
+        final again = await tester.startGesture(thumb(tester));
+        await tester.pump();
+        expect(find.text('Slide up to fine-tune'), findsOneWidget);
+        timeline.heardPosition(const Duration(minutes: 44));
+        await tester.pump(const Duration(seconds: 1));
+        expect(slider(tester).value, target);
+        await again.cancel();
+        await tester.pump();
+        expect(find.text('Slide up to fine-tune'), findsNothing);
+        expect(
+          slider(tester).value,
+          const Duration(minutes: 44).inMilliseconds,
+        );
+        timeline.heardPosition(const Duration(minutes: 45));
+        await tester.pump();
+        expect(
+          slider(tester).value,
+          const Duration(minutes: 45).inMilliseconds,
+        );
+        expect(tester.element(find.byType(SsSlider)), same(control));
+        expect(events, hasLength(1));
+        expect(platform.seeks, events);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
+  testWidgets(
+    '42:16 on a 108-minute film, lift by 44 dp from 5 dp off centre and seek exactly five seconds back',
+    (tester) async {
+      await film(tester);
+      final start = thumb(tester) + const Offset(5, 0);
+      final bar = tester.element(find.byType(SsSlider));
+      final drag = await tester.startGesture(start);
+      await drag.moveBy(const Offset(0, -44));
+      await tester.pump();
+      final onLift = slider(tester).value;
+      final counts = _Counts();
+      for (var i = 0; i < 8; i++) {
+        await drag.moveBy(const Offset(-5, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final preview = slider(tester).value;
+      expect(events, isEmpty);
+      await drag.up();
+      await tester.pump();
+      debugPrint(
+        'accuracy lift=$onLift preview=$preview seeks=$events $counts',
+      );
+      expect(tester.element(find.byType(SsSlider)), same(bar));
+      expect(slider(tester).onChangeEnd, isNotNull);
+      expect(onLift, point.inMilliseconds);
+      expect(preview, 2531000);
+      expect(counts.boolStream, 0);
+      expect(events, [const Duration(minutes: 42, seconds: 11)]);
+      expect(platform.seeks, events);
+      expect(counts.overlay, 0);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'thumb pickup and a pure lift send no seek, a tap away seeks directly',
+    (tester) async {
+      await film(tester);
+      final start = thumb(tester) + const Offset(5, 0);
+      await tester.tapAt(start);
+      await tester.pump();
+      debugPrint('5 dp pickup at 42:16 seeks=$events');
+      expect(events, isEmpty);
+      final drag = await tester.startGesture(start);
+      await drag.moveBy(const Offset(0, -44));
+      await drag.up();
+      await tester.pump();
+      expect(events, isEmpty);
+      await tester.tapAt(tester.getCenter(find.byType(SsSlider)));
+      await tester.pump();
+      expect(events, [const Duration(minutes: 54)]);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'crossing both scales keeps the current target, also after normal scrubbing',
+    (tester) async {
+      await film(tester);
+      final w = tester.getSize(find.byType(SsSlider)).width;
+      final drag = await tester.startGesture(
+        thumb(tester) + const Offset(5, 0),
+      );
+      await drag.moveBy(const Offset(25, 0));
+      await tester.pump();
+      final coarse = slider(tester).value;
+      expect(
+        coarse,
+        closeTo(point.inMilliseconds + 25 * length.inMilliseconds / w, 1),
+      );
+      await drag.moveBy(const Offset(0, -44));
+      await tester.pump();
+      expect(slider(tester).value, coarse);
+      await drag.moveBy(const Offset(8, 0));
+      await tester.pump();
+      expect(slider(tester).value, coarse + 1000);
+      await drag.moveBy(const Offset(0, 44));
+      await tester.pump();
+      expect(slider(tester).value, coarse + 1000);
+      await drag.moveBy(const Offset(1, 0));
+      await tester.pump();
+      expect(
+        slider(tester).value,
+        closeTo(coarse + 1000 + length.inMilliseconds / w, 1),
+      );
+      await drag.cancel();
+      await tester.pump();
+      expect(events, isEmpty);
+      expect(slider(tester).value, point.inMilliseconds);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('short clip retains its finer scale after lifting', (
+    tester,
+  ) async {
+    await film(
+      tester,
+      duration: const Duration(seconds: 10),
+      at: const Duration(seconds: 5),
+    );
+    final w = tester.getSize(find.byType(SsSlider)).width;
+    final drag = await tester.startGesture(thumb(tester));
+    await drag.moveBy(const Offset(0, -60));
+    await drag.moveBy(const Offset(8, 0));
+    await drag.up();
+    await tester.pump();
+    expect(events.single.inMilliseconds, closeTo(5000 + 80000 / w, 1));
+    await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('the player\'s circle shows only for a film that plays, waits and has no wait of the app', (tester) async {
-    final wait = ValueNotifier<SsHold?>(null);
-    final b = _Bench();
-    await b.open(tester, appWait: wait);
-    expect(find.byType(SsSpinner), findsNothing);
-    b.player.saysBuffering(true);
+  testWidgets(
+    'rotating with a captured thumb abandons the request and a new gesture works',
+    (tester) async {
+      await film(tester);
+      final drag = await tester.startGesture(thumb(tester));
+      await drag.moveBy(const Offset(40, 0));
+      await tester.pump();
+      tester.view.physicalSize = const Size(844, 390);
+      await tester.pump();
+      await drag.up();
+      await tester.pump();
+      expect(events, isEmpty);
+      expect(slider(tester).value, point.inMilliseconds);
+      await tester.tapAt(tester.getCenter(find.byType(SsSlider)));
+      await tester.pump();
+      expect(events, [const Duration(minutes: 54)]);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'small landscape player has real 48 dp targets and screen-reader labels',
+    (tester) async {
+      await film(tester, size: const Size(568, 280));
+      expect(tester.takeException(), isNull);
+      final rail = tester.getRect(find.byType(SsSlider));
+      expect(rail.height, greaterThanOrEqualTo(48));
+      expect(find.bySemanticsLabel('Playback position'), findsOneWidget);
+      expect(find.bySemanticsLabel('Play'), findsOneWidget);
+      expect(find.bySemanticsLabel('Back 10 seconds'), findsOneWidget);
+      tester.semantics.increase(find.semantics.byLabel('Playback position'));
+      await tester.pump();
+      expect(events, [point + const Duration(seconds: 1)]);
+      events.clear();
+      final next = find.bySemanticsLabel('Forward 10 seconds');
+      final box = tester.getRect(next);
+      expect(box.width, greaterThanOrEqualTo(48));
+      expect(box.height, greaterThanOrEqualTo(48));
+      await tester.tapAt(box.topRight + const Offset(-1, 1));
+      await tester.pump();
+      expect(events, [point + const Duration(seconds: 10)]);
+      await tester.tapAt(rail.centerLeft + Offset(rail.width / 2, -23));
+      await tester.pump();
+      expect(events.last, const Duration(minutes: 54));
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'short fullscreen landscape fits the controls and a torrent status bar',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(568, 280);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await mount(tester, fullscreen: true);
+      expect(tester.takeException(), isNull);
+      expect(find.bySemanticsLabel('Exit fullscreen'), findsOneWidget);
+      expect(tester.getRect(find.byType(SsSlider)).height, 48);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('the waiting transport button keeps an accessible 48 dp target', (
+    tester,
+  ) async {
+    final wait = ValueNotifier<SsHold?>(
+      const SsHold(message: 'Waiting', panel: false),
+    );
+    addTearDown(wait.dispose);
+    await mount(tester, wait: wait);
+    final controls = find.byType(SsHoldButton);
+    expect(controls, findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Forward 10 seconds'));
     await tester.pump();
-    await tester.pump();
-    expect(find.byType(SsSpinner), findsOneWidget);
-    wait.value = const SsHold(message: 'Loading');
-    await tester.pump();
-    expect(find.byType(SsSpinner), findsNothing);
-    wait.value = null;
-    b.player.saysPlaying(false);
-    await tester.pump();
-    expect(find.byType(SsSpinner), findsNothing);
-    await _end(tester);
+    expect(events, [const Duration(seconds: 15)]);
+    expect(wait.value, isNotNull);
+    expect(controls, findsOneWidget);
+    for (final element in controls.evaluate()) {
+      expect(element.size!.shortestSide, greaterThanOrEqualTo(48));
+    }
+    await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets(
+    'one 64 dp play control, full rail and times below it while paused',
+    (tester) async {
+      await film(tester);
+      final play = find.bySemanticsLabel('Play');
+      expect(play, findsOneWidget);
+      expect(tester.getSize(play), const Size.square(64));
+      final bar = tester.getRect(find.byType(SsSlider));
+      expect(bar.width, greaterThanOrEqualTo(342));
+      expect(
+        tester.getTopLeft(find.text('42:16')).dy,
+        greaterThanOrEqualTo(bar.bottom),
+      );
+      await tester.tapAt(const Offset(80, 240));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+        0,
+      );
+      expect(slider(tester).onChangeEnd, isNotNull);
+      await tester.tapAt(const Offset(80, 240));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+        1,
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'fine seeking reveals the time ruler and signed offset without issuing a command',
+    (tester) async {
+      await film(tester);
+      final drag = await tester.startGesture(thumb(tester));
+      await drag.moveBy(const Offset(0, -44));
+      await tester.pump();
+      expect(find.text('Fine seeking'), findsOneWidget);
+      await drag.moveBy(const Offset(64, 0));
+      await tester.pump();
+      expect(find.text('+8 s'), findsOneWidget);
+      expect(find.text('42:24'), findsWidgets);
+      expect(events, isEmpty);
+      await drag.cancel();
+      await tester.pump();
+      expect(find.text('Fine seeking'), findsNothing);
+      expect(events, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'standalone controls reuse the full timeline, play target and seek callback',
+    (tester) async {
+      final backend = _Platform();
+      backend.state = backend.state.copyWith(position: point, duration: length);
+      final player = Player(platformPlayer: backend);
+      addTearDown(player.dispose);
+      final seeks = <Duration>[];
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: SsSeekControls(player: player, onSeek: seeks.add),
+          ),
+        ),
+      );
+      expect(find.bySemanticsLabel('Play'), findsOneWidget);
+      expect(tester.getSize(find.byType(SsSlider)).height, 48);
+      final drag = await tester.startGesture(
+        thumb(tester) + const Offset(5, 0),
+      );
+      await drag.moveBy(const Offset(0, -44));
+      await drag.moveBy(const Offset(8, 0));
+      await tester.pump();
+      expect(find.text('Fine seeking'), findsOneWidget);
+      await drag.up();
+      await tester.pump();
+      expect(seeks, [point + const Duration(seconds: 1)]);
+      expect(backend.seeks, seeks);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'short phone landscape, status, insets and 200 percent text retain transport',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(568, 280);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await mount(tester, fullscreen: true, large: true);
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getSize(find.bySemanticsLabel('Play')).shortestSide,
+        greaterThanOrEqualTo(48),
+      );
+      expect(
+        tester.getRect(find.byType(SsSlider)).left,
+        greaterThanOrEqualTo(24),
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'double tap at either edge skips once without delaying the first tap',
+    (tester) async {
+      await film(tester);
+      for (final x in [340.0, 40.0]) {
+        await tester.tapAt(Offset(x, 300));
+        await tester.pump();
+        expect(
+          tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+          0,
+        );
+        await tester.pump(const Duration(milliseconds: 90));
+        await tester.tapAt(Offset(x, 300));
+        await tester.pump();
+        expect(
+          tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+          1,
+        );
+      }
+      expect(events, [
+        point + const Duration(seconds: 10),
+        point - const Duration(seconds: 10),
+      ]);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }

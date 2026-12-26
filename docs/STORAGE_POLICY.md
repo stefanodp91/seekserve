@@ -68,7 +68,7 @@ Methods:
 | Torrent added | `INSERT OR REPLACE` URI in `torrents` |
 | Progress update | `UPDATE progress, last_access` in `cache_entries` (called every 1s tick; written only when the progress changed) |
 | File completed | `UPDATE offline_ready = 1` in `cache_entries` (on `file_completed_alert`) |
-| File accessed | `on_access()` updates `last_access` in `cache_entries`; the engine does not call it |
+| File accessed | `on_access()` updates `last_access` in `cache_entries`, each time a reader is given the file |
 | Torrent removed | `DELETE` from `torrents`; `cache_entries` remain for offline access |
 | Engine start | Auto-restore: from the resume data, paused, when they are on; else each URI, running |
 
@@ -76,14 +76,14 @@ Methods:
 
 When `max_storage_bytes > 0`, the cache enforces a storage quota:
 
-1. Query total size of all cached files
+1. Query how much of all the files is downloaded
 2. While total > quota:
-   - Select LRU entry (`ORDER BY last_access ASC`)
+   - Select LRU entry with something downloaded (`ORDER BY last_access ASC`)
    - Delete entry from the SQLite database
-3. Not called by the engine: whoever uses the cache alone calls `enforce_quota()`
+3. Called by the engine after each `on_file_completed()`
 
-`last_access` is when the progress last changed, not when the file was last played: before the engine enforces a quota,
-it has to call `on_access()` when a file is chosen.
+`last_access` is when the progress last changed or the file was last chosen for a reader: a whole file that is watched
+again is not the first to go.
 
 **Note**: `enforce_quota()` only removes database entries. Physical files on disk are NOT deleted — they remain until libtorrent removes them via `remove_torrent(delete_files=true)`.
 

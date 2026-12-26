@@ -27,13 +27,6 @@ void main() {
     waitingForData: false,
     visible: false,
   );
-  const pausedOnASeek = SsPlayerMotion(
-    paused: true,
-    idle: true,
-    waitingForData: false,
-    visible: true,
-    seeking: true,
-  );
   const waitingForData = SsPlayerMotion(
     paused: false,
     idle: true,
@@ -46,8 +39,6 @@ void main() {
     late SsPlayerMotion? motion;
     late int reads;
     late int stuck;
-    late List<Duration?> targets;
-    late List<bool> loading;
     late int wentOnScreen;
     late List<Duration> periods;
     late List<void Function()> ticks;
@@ -79,8 +70,6 @@ void main() {
       motion = null;
       reads = 0;
       stuck = 0;
-      targets = [];
-      loading = [];
       wentOnScreen = 0;
       periods = [];
       ticks = [];
@@ -91,11 +80,7 @@ void main() {
           reads++;
           return motion;
         },
-        onStuck: (target) {
-          stuck++;
-          targets.add(target);
-        },
-        onLoading: loading.add,
+        onStuck: () => stuck++,
         onGoing: () => wentOnScreen++,
         elapsed: () => now,
         startPeriodicTimer: fakePeriodic,
@@ -125,9 +110,8 @@ void main() {
 
         await tickAfter(const Duration(milliseconds: 500), standing);
         await tickAfter(const Duration(milliseconds: 500), standing);
-        expect(stuck, 1, reason: 'once for each seek');
-        expect(targets, [null], reason: 'where the player is');
-        expect(loading, [true], reason: 'it still does not go');
+        expect(stuck, 1, reason: 'once for each player');
+        expect(timers.single.isActive, isFalse);
       },
     );
 
@@ -220,271 +204,7 @@ void main() {
         ..arm()
         ..arm();
 
-      expect(timers.where((t) => t.isActive), hasLength(1));
-    });
-
-    Future<void> stand(int reads, [SsPlayerMotion seen = standing]) async {
-      for (var i = 0; i < reads; i++) {
-        await tickAfter(const Duration(milliseconds: 500), seen);
-      }
-    }
-
-    // App #571: before its first frame, the player never armed the unstick.
-    test('a jump arms it, and the stream opens again where it was asked', () async {
-      unstick.sought(const Duration(minutes: 6));
-      await stand(5);
-
-      expect(targets, [const Duration(minutes: 6)]);
-      await stand(8);
-      expect(stuck, 1);
-    });
-
-    test('after a jump that opened the stream again, the first frame can do '
-        'it once more', () async {
-      unstick.sought(const Duration(minutes: 6));
-      await stand(5);
-      unstick.reopened();
-      await stand(5);
-      expect(stuck, 1);
-
-      unstick.arm();
-      await stand(5);
-
-      expect(targets, [const Duration(minutes: 6), null]);
-    });
-
-    test('a jump after the video went on the screen starts it again', () async {
-      unstick.arm();
-      await tickAfter(const Duration(milliseconds: 500), going);
-      unstick.sought(const Duration(minutes: 6));
-      await stand(5);
-
-      expect(stuck, 1);
-      expect(wentOnScreen, 1);
-    });
-
-    test('a second jump starts the count again, to its own place', () async {
-      unstick.sought(const Duration(minutes: 6));
-      await stand(4);
-      unstick.sought(const Duration(minutes: 9));
-      await stand(4);
-      expect(stuck, 0);
-
-      await stand(1);
-      expect(targets, [const Duration(minutes: 9)]);
-    });
-
-    test('a stream opened again meanwhile is not opened once more', () async {
-      unstick.sought(const Duration(minutes: 6));
-      await stand(4);
-      unstick.reopened();
-      await stand(8);
-
-      expect(stuck, 0);
-    });
-
-    test('a player that cannot say how it stands starts the count again', () async {
-      unstick.arm();
-      await stand(4);
-      await tickAfter(const Duration(milliseconds: 500), null);
-      await stand(4);
-
-      expect(stuck, 0);
-    });
-
-    test('from the opening it only says the film loads, until it goes', () async {
-      unstick.watch();
-      await stand(8);
-      expect(stuck, 0);
-      expect(loading, [true]);
-
-      await tickAfter(const Duration(milliseconds: 500), going);
-      expect(loading, [true, false]);
-      expect(timers.last.isActive, isFalse);
-    });
-
-    test('to a place that is missing: opened again once, and it loads until '
-        'it goes', () async {
-      unstick.sought(const Duration(minutes: 40));
-      await stand(5);
-      unstick.reopened();
-      await tickAfter(const Duration(milliseconds: 500), null);
-      await stand(40);
-      expect(stuck, 1);
-      expect(loading, [true]);
-
-      await tickAfter(const Duration(milliseconds: 500), going);
-      expect(loading, [true, false]);
-    });
-
-    test('paused, it does not load and is not read, until it plays', () async {
-      unstick.sought(const Duration(minutes: 6));
-      await stand(2);
-      await tickAfter(const Duration(milliseconds: 500), paused);
-      expect(loading, [true, false]);
-      final readsSoFar = reads;
-      await stand(8, paused);
-      expect(reads, readsSoFar);
-
-      unstick.playing(true);
-      await stand(5);
-      expect(stuck, 1);
-    });
-
-    test('paused on a seek that does not end: opened again, still paused', () async {
-      unstick.sought(const Duration(minutes: 6));
-      await stand(5, pausedOnASeek);
-      expect(targets, [const Duration(minutes: 6)]);
-      expect(loading, isEmpty);
-
-      await stand(2, pausedOnASeek);
-      final readsSoFar = reads;
-      await stand(8, pausedOnASeek);
-      expect(reads, readsSoFar);
-    });
-
-    test('the first frame does not take away the place of a jump', () async {
-      unstick.sought(const Duration(minutes: 6));
-      await stand(2);
-      unstick.arm();
-      await stand(5);
-
-      expect(targets, [const Duration(minutes: 6)]);
-    });
-
-    test('a jump that got there leaves the first frame no place', () async {
-      unstick.sought(const Duration(minutes: 6));
-      await tickAfter(const Duration(milliseconds: 500), going);
-      unstick.arm();
-      await stand(5);
-
-      expect(targets, [null]);
-    });
-
-    test('a player that goes without an image waits for nothing', () async {
-      final sound = going.copyWithVisible(false);
-      unstick
-        ..watch()
-        ..sought(const Duration(minutes: 6));
-      await tickAfter(const Duration(milliseconds: 500), sound);
-
-      expect(timers.last.isActive, isFalse);
-      expect(wentOnScreen, 0, reason: 'nothing on the screen');
-      unstick.playing(true);
-      await stand(8);
-      expect(stuck, 0);
-    });
-
-    test('after the first frame it waits for the image, whatever comes '
-        'between', () async {
-      unstick
-        ..arm()
-        ..sought(const Duration(minutes: 6));
-      await tickAfter(
-        const Duration(milliseconds: 500),
-        going.copyWithVisible(false),
-      );
-      await stand(5);
-
-      expect(stuck, 1);
-      expect(targets, [null], reason: 'the film went on from there');
-    });
-
-    test('an event starts the turns again: the first read that counts is one '
-        'turn after it', () async {
-      unstick.watch();
-      await stand(1);
-      unstick.sought(const Duration(minutes: 6));
-
-      expect(timers.where((t) => t.isActive), [timers.last]);
-      expect(timers, hasLength(2));
-      await tickAfter(const Duration(milliseconds: 500), going);
-      expect(loading.last, isFalse);
-      expect(timers.last.isActive, isFalse);
-    });
-
-    test('a jump the player has not begun yet does not end the wait', () async {
-      unstick.sought(const Duration(minutes: 6));
-      motion = going;
-      unstick.look();
-      await Future<void>.delayed(Duration.zero);
-      expect(wentOnScreen, 0);
-
-      await stand(5);
-      expect(targets, [const Duration(minutes: 6)]);
-    });
-
-    test('paused where it stands, it loads again as soon as it plays', () async {
-      unstick.sought(const Duration(minutes: 40));
-      await stand(2);
-      await stand(1, pausedOnASeek);
-      expect(loading, [true, false]);
-
-      unstick.playing(true);
-      expect(loading, [true, false, true]);
-    });
-
-    test('a new jump while paused forgets where it stood', () async {
-      unstick.sought(const Duration(minutes: 40));
-      await stand(1, pausedOnASeek);
-      unstick
-        ..sought(const Duration(minutes: 6))
-        ..playing(true);
-
-      expect(loading, isEmpty, reason: 'not read there yet');
-    });
-
-    test('paused where it had got to, it does not', () async {
-      unstick.sought(const Duration(minutes: 6));
-      await stand(1, pausedOnASeek);
-      await stand(1, paused);
-      unstick.playing(true);
-
-      expect(loading, isEmpty);
-    });
-
-    test('what the player says makes it look at once', () async {
-      unstick.sought(const Duration(minutes: 6));
-      await stand(1);
-      expect(loading, [true]);
-      motion = going;
-      unstick.look();
-      await Future<void>.delayed(Duration.zero);
-
-      expect(loading, [true, false]);
-      expect(wentOnScreen, 1);
-      final readsSoFar = reads;
-      unstick.look();
-      await Future<void>.delayed(Duration.zero);
-      expect(reads, readsSoFar, reason: 'the video goes');
-    });
-
-    test('a player that goes needs no reading when it plays again', () async {
-      unstick.arm();
-      await tickAfter(const Duration(milliseconds: 500), going);
-      unstick
-        ..playing(false)
-        ..playing(true);
-
-      expect(timers.where((t) => t.isActive), isEmpty);
-    });
-
-    test('what it read before a jump does not count after it', () async {
-      final answer = Completer<SsPlayerMotion?>();
-      final slow = SsPlayerUnstick(
-        after: const Duration(seconds: 2),
-        read: () => answer.future,
-        onStuck: (_) => stuck++,
-        elapsed: () => now,
-        startPeriodicTimer: fakePeriodic,
-      )..arm();
-      ticks.last();
-      slow.sought(const Duration(minutes: 6));
-      answer.complete(going);
-      await Future<void>.delayed(Duration.zero);
-
-      expect(timers.last.isActive, isTrue);
-      slow.close();
+      expect(timers, hasLength(1));
     });
 
     test('closed, it reads no more and is never armed again', () async {
@@ -493,15 +213,8 @@ void main() {
         ..close();
       expect(timers.single.isActive, isFalse);
 
-      unstick
-        ..arm()
-        ..watch()
-        ..sought(Duration.zero)
-        ..reopened()
-        ..playing(true)
-        ..look();
+      unstick.arm();
       expect(timers, hasLength(1));
-      expect(reads, 0);
     });
   });
 
@@ -524,21 +237,6 @@ void main() {
 
       expect(motion?.standsOnASeek, isTrue);
       expect(motion?.visible, isFalse);
-    });
-
-    test('paused, on a seek that has not ended', () async {
-      Future<SsPlayerMotion?> pausedWith(String? seeking) => read({
-        'pause': 'yes',
-        'core-idle': 'yes',
-        'paused-for-cache': 'no',
-        'vo-configured': 'yes',
-        'current-vo': 'gpu',
-        'seeking': ?seeking,
-      });
-
-      expect((await pausedWith('yes'))?.standsOnASeek, isTrue);
-      expect((await pausedWith('no'))?.standsOnASeek, isFalse);
-      expect((await pausedWith(null))?.standsOnASeek, isFalse);
     });
 
     test('going on the screen', () async {

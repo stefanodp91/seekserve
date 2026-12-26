@@ -6,6 +6,7 @@ import 'package:flutter_seekserve/seekserve.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'ss_strings.dart';
+import 'ss_subtitle_text.dart';
 import 'ss_track_selector.dart';
 
 /// A subtitle choice the host adds to the player's menu. [label] and [note]
@@ -40,7 +41,6 @@ class SsHold {
     this.panel = true,
     this.stopped = false,
     this.actions = const [],
-    this.tag,
   });
 
   final String message;
@@ -51,10 +51,6 @@ class SsHold {
   final bool panel;
   final bool stopped;
   final List<SsHoldAction> actions;
-
-  /// Whatever the host wants to find again on the hold it gave, such as
-  /// which of its waits this is; the player never reads it.
-  final Object? tag;
 }
 
 /// A way out of a hold, chosen by the host: «Guarda senza sottotitoli»,
@@ -78,23 +74,11 @@ class SsHoldAction {
 
 /// A subtitle track the player knows: its player id, language and title.
 class SsSubtitleTrackInfo {
-  const SsSubtitleTrackInfo({required this.id, this.language, this.title, this.file});
+  const SsSubtitleTrackInfo({required this.id, this.language, this.title});
 
   final String id;
   final String? language;
   final String? title;
-
-  /// The file it is read from when it is not inside the video, once the
-  /// player says it (app #576).
-  final String? file;
-}
-
-/// How a host calls a subtitle file: [note] stands under [label].
-class SsSubtitleFileName {
-  const SsSubtitleFileName(this.label, {this.note});
-
-  final String label;
-  final String? note;
 }
 
 /// What a host can do once one of its subtitle choices is selected.
@@ -331,13 +315,9 @@ List<SsAudioTrackInfo> ssAudioTrackInfos(List<AudioTrack> tracks) => [
     ];
 
 /// The player's tracks as [SsSubtitleTrackInfo], without `auto` and `no`.
-List<SsSubtitleTrackInfo> ssSubtitleTrackInfos(
-  List<SubtitleTrack> tracks, {
-  Map<String, String> files = const {},
-}) => [
+List<SsSubtitleTrackInfo> ssSubtitleTrackInfos(List<SubtitleTrack> tracks) => [
       for (final t in tracks)
-        if (t.id != 'auto' && t.id != 'no')
-          SsSubtitleTrackInfo(id: t.id, language: t.language, title: t.title, file: files[t.id]),
+        if (t.id != 'auto' && t.id != 'no') SsSubtitleTrackInfo(id: t.id, language: t.language, title: t.title),
     ];
 
 /// Whether the player shows its subtitles button: a track inside the video,
@@ -361,7 +341,6 @@ List<SsTrackOption> ssSubtitleMenuOptions({
   required List<FileInfo> externalFiles,
   required List<SsExtraSubtitle> extras,
   Set<int> pending = const {},
-  Map<int, SsSubtitleFileName> names = const {},
 }) =>
     [
       SsTrackOption(id: 'off', label: strings.subtitlesOff),
@@ -369,36 +348,16 @@ List<SsTrackOption> ssSubtitleMenuOptions({
       for (final t in embedded)
         SsTrackOption(id: 'embedded:${t.id}', label: t.title ?? t.language ?? strings.track(t.id), subtitle: t.language),
       for (final f in externalFiles)
-        SsTrackOption(
-          id: 'external:${f.index}',
-          label: names[f.index]?.label ?? f.name,
-          subtitle: pending.contains(f.index) ? strings.subtitlePending : names[f.index]?.note,
-          enabled: !pending.contains(f.index),
-        ),
+        pending.contains(f.index)
+            ? SsTrackOption(id: 'external:${f.index}', label: f.name, subtitle: strings.subtitlePending, enabled: false)
+            : SsTrackOption(id: 'external:${f.index}', label: f.name),
     ];
 
 /// The host's line over the video, styled like the player's own subtitles.
 class SsSubtitleLine extends StatelessWidget {
-  const SsSubtitleLine({super.key, required this.text, this.bottom = bottomMargin});
+  const SsSubtitleLine({super.key, required this.text});
 
   final ValueListenable<String?> text;
-
-  /// How far from the bottom the line stands.
-  final double bottom;
-
-  /// The margin below the subtitles when nothing covers them, as the
-  /// player's own have.
-  static const double bottomMargin = 24;
-
-  /// The margin at their sides.
-  static const double sideMargin = 16;
-
-  static const _style = TextStyle(
-    height: 1.4,
-    fontSize: 24,
-    color: Color(0xFFFFFFFF),
-    backgroundColor: Color(0xAA000000),
-  );
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<String?>(
@@ -408,29 +367,10 @@ class SsSubtitleLine extends StatelessWidget {
           return Align(
             alignment: Alignment.bottomCenter,
             child: Padding(
-              padding: EdgeInsets.fromLTRB(sideMargin, 0, sideMargin, bottom),
-              child: RichText(textAlign: TextAlign.center, text: TextSpan(style: _style, children: _spans(value))),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              child: SubtitleText(value, percent: null, markup: true),
             ),
           );
         },
       );
-
-  /// `<i>…</i>` as italic spans; any other tag is dropped.
-  static List<TextSpan> _spans(String text) {
-    final spans = <TextSpan>[];
-    var italic = false;
-    var at = 0;
-    for (final m in RegExp(r'<(/?)i>|<[^>]*>', caseSensitive: false).allMatches(text)) {
-      if (m.start > at) {
-        spans.add(TextSpan(text: text.substring(at, m.start), style: italic ? const TextStyle(fontStyle: FontStyle.italic) : null));
-      }
-      if (m.group(0)!.toLowerCase() == '<i>') italic = true;
-      if (m.group(0)!.toLowerCase() == '</i>') italic = false;
-      at = m.end;
-    }
-    if (at < text.length) {
-      spans.add(TextSpan(text: text.substring(at), style: italic ? const TextStyle(fontStyle: FontStyle.italic) : null));
-    }
-    return spans;
-  }
 }

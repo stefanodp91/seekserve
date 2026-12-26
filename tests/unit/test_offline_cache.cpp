@@ -14,8 +14,9 @@ namespace fs = std::filesystem;
 class OfflineCacheTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        db_path_ = "/tmp/seekserve_test_cache_" + std::to_string(
+        const auto name = "seekserve_test_cache_" + std::to_string(
             std::chrono::steady_clock::now().time_since_epoch().count()) + ".db";
+        db_path_ = (fs::temp_directory_path() / name).string();
     }
 
     void TearDown() override {
@@ -212,6 +213,8 @@ TEST_F(OfflineCacheTest, EnforceQuotaEvictsLRU) {
     auto files = make_test_files();
     cache.on_torrent_added("abc123", files);
 
+    for (const auto& f : files) cache.on_file_completed("abc123", f.index);
+
     // Access file 1 to make it more recent
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
     cache.on_access("abc123", 1);
@@ -229,6 +232,20 @@ TEST_F(OfflineCacheTest, EnforceQuotaEvictsLRU) {
         if (e.file_index == 1) found_file1 = true;
     }
     EXPECT_TRUE(found_file1);
+}
+
+// Most files of a pack are never downloaded: they take no room.
+TEST_F(OfflineCacheTest, EnforceQuotaCountsOnlyWhatWasDownloaded) {
+    auto cfg = make_config();
+    cfg.max_storage_bytes = 100'000'000;
+    seekserve::OfflineCacheManager cache(cfg);
+
+    cache.on_torrent_added("abc123", make_test_files());  // ~377 MB in all
+    cache.on_file_completed("abc123", 1);                 // under the quota
+    cache.enforce_quota();
+
+    EXPECT_EQ(cache.list_cached().size(), 3u);
+    EXPECT_TRUE(cache.is_offline_ready("abc123", 1));
 }
 
 TEST_F(OfflineCacheTest, PersistenceAcrossInstances) {
@@ -368,6 +385,7 @@ TEST_F(OfflineCacheTest, TheFilesOfATorrentAreOneWrite) {
     EXPECT_EQ(cache.list_cached().size(), static_cast<std::size_t>(kManyFiles));
 }
 
+#ifndef SEEKSERVE_SMALL_SQLITE  // it has no triggers and no foreign keys
 TEST_F(OfflineCacheTest, AFileRefusedLeavesTheOthers) {
     seekserve::OfflineCacheManager cache(make_config());
     run_sql(db_path_, "CREATE TRIGGER t BEFORE INSERT ON cache_entries WHEN NEW.file_index = 150 "
@@ -412,6 +430,7 @@ TEST_F(OfflineCacheTest, AfterACommitThatFailsTheNextWritesAreKept) {
     EXPECT_EQ(next_start.list_torrent_uris().size(), 1u);
     EXPECT_TRUE(next_start.list_cached().empty());
 }
+#endif
 
 // The engine tells the progress every second, the same for a paused torrent
 // or a whole file: only a new one is written.

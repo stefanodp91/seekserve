@@ -8,7 +8,7 @@
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
-        "CMAKE_TOOLCHAIN_FILE": "$env{HOME}/vcpkg/scripts/buildsystems/vcpkg.cmake"
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/scripts/vcpkg-toolchain.cmake"
       }
     },
     {
@@ -17,6 +17,19 @@
       "displayName": "Debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
+        "SEEKSERVE_ENABLE_WEBTORRENT": "OFF",
+        "SEEKSERVE_BUILD_TESTS": "ON",
+        "SEEKSERVE_BUILD_DEMO": "ON",
+        "SEEKSERVE_BUILD_CAPI": "ON"
+      }
+    },
+    {
+      "name": "slim",
+      "inherits": "default",
+      "displayName": "Debug, the slim library with its tests",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "SEEKSERVE_SLIM": "ON",
         "SEEKSERVE_ENABLE_WEBTORRENT": "OFF",
         "SEEKSERVE_BUILD_TESTS": "ON",
         "SEEKSERVE_BUILD_DEMO": "ON",
@@ -71,6 +84,10 @@
     {
       "name": "debug",
       "configurePreset": "debug"
+    },
+    {
+      "name": "slim",
+      "configurePreset": "slim"
     },
     {
       "name": "release",

@@ -427,7 +427,9 @@ protected:
     int other_size() const override { return kPiece * 128; }
 };
 
-// Another file goes on: libtorrent flushes at the end of all of them.
+// Another file goes on: libtorrent flushes at the end of all of them. The file
+// is finished for the engine, and saved, once its last write is done
+// (patches/libtorrent/0015).
 TEST_F(WrittenPiecesLongOtherTest, AFinishedFileIsSavedWholeWhileAnotherDownloads) {
     HeldWrite write(kHeldPiece);
     add_and_choose(/*behind=*/1, 4 * kPiece);
@@ -436,7 +438,7 @@ TEST_F(WrittenPiecesLongOtherTest, AFinishedFileIsSavedWholeWhileAnotherDownload
     proxy_.limit_download(kPiece / 4);
     std::this_thread::sleep_for(1500ms);  // over a tick of the engine
     EXPECT_FALSE(saved().count(kHeldPiece));
-    EXPECT_EQ(saved_pieces(), kFilePieces - 1) << "the others need not wait for it";
+    EXPECT_FALSE(status().value("offline_ready", true));
     write.let_go();
     EXPECT_TRUE(wait_for([&] { return saved_pieces() == kFilePieces; }, 3s)) << saved_pieces();
     EXPECT_FALSE(verified());

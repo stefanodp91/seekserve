@@ -2,26 +2,17 @@
 
 ## Unreleased
 
-### Added — An app can draw its own player controls (app #553)
+### Changed — 0.6.0 with the fixes of `dev` that it did not have
 
-#### `flutter_seekserve_ui`
-
-- **`SsVideoPlayer.controlsBuilder`** (null by default: the player's own controls, as before) draws the app's controls
-  over the video. The player then draws only the film and its subtitles: no circle, panel, error or word of its own,
-  not even before there is a film. The builder keeps its place, and so its state, in every phase and over every
-  media_kit player the widget opens.
-- **`SsPlayerControls`**, what the builder gets: the phase, the position (where a jump goes, while the stream opens
-  again), the length once known, playing, buffering, the error, the audio and subtitle menus with the choice in use, the
-  wait with the person's pause already counted, the engine's status; and `playOrPause`, `seekTo`, `skip`,
-  `selectAudio`, `selectSubtitle`, `runWaitAction`, `setBottomInset`. It is an interface: an app can fake it in its
-  tests. What changes during a build is told after that frame.
-- **`SsHold.tag`**: whatever the host wants to find again on the hold it gave.
-
-### Changed
-
-- The player's own controls are drawn over `SsPlayerControls` too, in files of their own, with tests of what they do.
-  After a format tried again, ▶/⏸ listened to the player that was gone.
-- The subtitles menu no longer lists the torrent's files when there is no `streamUrlBuilder` to open them.
+- The engine reads a piece from the file by one rule, `WrittenPieces` (app #582), in place of the check of 0.6.0 on what
+  was there when the stream opened. The pieces next to each other are read together, as in 0.6.0.
+- A file chosen again for a reader counts as used: with `max_storage_bytes` a whole film being watched again was the first
+  to leave the index, as nothing of its progress changes.
+- The slim library lets through the six alerts of libtorrent that say what is written.
+- `patches/libtorrent/0017`, once 0004 here, comes after those of 0.6.0.
+- The player is the one of 0.6.0. What `dev` had and it does not have yet: `SsVideoPlayer.controlsBuilder`,
+  `SsPlayerControls`, `SsHold.tag`, `subtitleFileNames` (app #553, #575) and the fixes of the jump and of the menus
+  (app #571, #576). An app that uses them stays on `30ac539`.
 
 ### Fixed — A piece is read from the file only once it is written there (app #582)
 
@@ -34,7 +25,7 @@
   libtorrent until its `file_prio_alert`. A piece shared by two files follows the same rule: its part in this file is read
   from it even when the other file is gone from the disk.
 - The end of a flush could be told after the hash of a piece that had waited for it, and the piece passed for written:
-  `patches/libtorrent/0004-…` tells it first.
+  `patches/libtorrent/0017-…` tells it first.
 - A check asked while one is under way does nothing in libtorrent, and no longer makes the engine forget the pieces that
   one has found.
 - `share_subtitles` waits, up to the read timeout, for bytes that are there but come through libtorrent: it is asked
@@ -96,23 +87,61 @@
 - The resume data asked for when a torrent is added could come back before the torrent had its row in the cache, and be
   written nowhere. `add_torrent` asks again once the row is there.
 
-### Fixed — A jump no longer leaves the screen black (app #571)
+## 0.6.0 · 2026-12-26
 
-- Once a file is open, media_kit says it does not load, even when the piece of the starting point is missing. A jump
-  then was a plain seek, which mpv queues behind the read that waits for that piece: a black screen with no word, also
-  with the new point on the phone. `SsPlayerUnstick` now starts again at each jump, not only at the first frame, and
-  opens the stream again at the point asked when the player has stood for `unstickAfter`; once for each jump.
-- From the opening until the video goes, a player that stands is told as buffering, to the controls and to
-  `onBufferingChanged`.
-- A paused player whose seek does not end is opened again too, and stays paused. A paused player is no longer read.
-- The same when the app comes back to the front: media_kit may make a new surface and seek by itself.
-- Of two jumps close together only the last says where to open the stream again; the first frame, coming meanwhile, no
-  longer loses that place.
-- A player that goes with sound only ends the wait of a jump too. After a pause a player that still stands is told as
-  buffering at once.
-- Once the film goes on from a jump, a later stand opens the stream where the player is, not at that jump again. The
-  reads start again at each event, so a film that goes is no longer told as buffering for a further turn.
-- The debug log has a line for each time the stream is opened again.
+### Streaming and recovery
+
+- Prioritize the selected file on the first request. Connect known peers as soon as file demand starts and retain the useful seeder through selection.
+- Bound work queued ahead of an urgent block, reuse verified partial data across file changes and retain flushed pieces on shutdown.
+- Keep requests for neighboring pieces within their priority group. A background file can no longer take over a contiguous request for the active episode.
+- Defer file completion until pending writes finish. A stream opened during a write reads the verified piece from libtorrent instead of a stale file.
+- Save the latest queued file priorities when a shutdown flush overlaps a file switch.
+- Ignore late announce requests after torrent removal, avoiding a long wait during shutdown.
+- Wake blocked HTTP readers on piece completion. Cover interruption, reconnection, exact decoder seeks, corrupt input and reader replacement in [repeatable loopback tests](docs/benchmarks/recovery.md).
+
+### Flutter and native media
+
+- Replace the old controls with one touch-first player in both apps. The timeline supports fine seeking, and the host can change the accent through `SsThemeData.primary`.
+- Size embedded and app-provided text in one Flutter layer. The subtitle sheet previews 75–200% in 5% steps. Use [`subtitleScale`](docs/ADOPTION.md#subtitle-rendering) for a shared viewer preference. The reference app stores it across restarts.
+- Use the [native media fork](external/media_kit/) from the same revision as the UI. **Migration is required** for apps that resolve hosted packages with the same names. See the [consumer guide](docs/benchmarks/consumers.md#git-integration).
+- Ship a smaller Android mpv build with FFmpeg and a matched JNI helper. The Android media fork targets API 28 and later.
+- Release pending native event buffers during shutdown, preserve complete v2 torrent identifiers and separate decoder lifetime from Flutter surface lifetime.
+- Expose the engine's next-file prefetch in Dart through `startupFocusBytes`, `fetchEndsAhead`, `endsAheadFile` and `endsAheadLeft`. See [how to enable preparation](docs/ADOPTION.md#prepare-an-episode-from-dart).
+
+### Verification
+
+- Add a [headless Android lab](tests/android_visible/README.md) with frame-coded synthetic media, release-mode gesture timings and repeated open, seek and dispose checks.
+- Add reproducible toolchain checks, a [C++ performance guide](docs/OTTIMIZZAZIONI-CPP.md) and [before-and-after results](README.md#streaming-performance).
+
+## 0.5.7 - 2026-12-25
+
+### Changed — The Android library holds only what the engine uses
+
+- **3.36 MB on arm64, from 15.9**: `SEEKSERVE_SLIM`, on in `scripts/build-android.sh`. BoringSSL in place of OpenSSL on
+  every platform. The same bytes from any machine, but for the build id. See the README.
+
+### Changed — libtorrent at 25 December 2026
+
+- **libtorrent from `f842b09db` to `59b9c607b`** of `RC_2_1`: twenty commits, security fixes and fixes of connections
+  through a proxy among them. Update for them. No default changed. `patches/libtorrent/0004` also leaves out a new
+  question about the HTTP proxy.
+
+### Fixed
+
+- **The start and the end of the next file could be forgotten**: libtorrent gave the pieces their files' priorities when
+  the disk had answered, over what was asked in between (`patches/libtorrent/0005`). The same kept the priorities of the
+  start of a stream from being taken back.
+- **The servers start again after a stop**, with the streams of the files selected before. The ports were open and
+  nobody answered.
+- **A file selected before `ss_start_server` is served.** It answered 404.
+- **The engine can be destroyed while the control API answers.** A connection's thread could outlive what it used, a
+  crash.
+- **The control API refuses a body it cannot use** (`[]`, a `uri` that is no string) with a 400. It ended the process.
+- **The control API goes through the engine**: a torrent added there is saved and one removed is forgotten, a file
+  selected there has its stream.
+- **The resume data of a torrent just added are kept**: they could come before the torrent's row in the database and
+  were dropped, and a torrent closed soon after came back from its URI alone.
+- **`max_storage_bytes` is applied** to the index of the offline cache. It counts what is downloaded and deletes no file.
 
 ## 0.5.6 - 2026-12-22
 

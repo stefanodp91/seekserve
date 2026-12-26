@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <vector>
 #include <mutex>
 #include <condition_variable>
@@ -41,7 +42,7 @@ public:
                std::shared_ptr<const WrittenPieces> written = nullptr);
 
     // Waits up to the read timeout given at construction for the pieces
-    // covering [offset, offset+len), then reads them from disk.
+    // covering [offset, offset+len), then reads the verified bytes.
     Result<std::vector<std::uint8_t>> read(std::int64_t offset, std::int64_t len);
     // Same, waiting at most `wait`: lets a caller wait in slices and check
     // in between whether it should keep waiting (see HttpRangeServer).
