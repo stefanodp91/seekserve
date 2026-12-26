@@ -348,6 +348,15 @@ void main() {
         expect(ids(), ['off', 'embedded:3', 'external:7', 'external:8']);
       });
 
+      test('a file goes by the name the app gives it', () {
+        controls.configure(const SsPlayerControlsConfig(
+          subtitleFiles: [FileInfo(index: 8, path: 'Subs/2 it.srt', size: 10)],
+          subtitleFileNames: {8: SsSubtitleFileName('Italiano', note: '2 it.srt')},
+        ));
+        final file = controls.subtitles.value.options.last;
+        expect((file.label, file.subtitle), ('Italiano', '2 it.srt'));
+      });
+
       test('a file the app does not offer stays a track', () {
         controls.heardTracksInUse(const SsTracksInUse(subtitle: '4', subtitleFiles: {'4': '/b/other.srt'}));
         expect(controls.subtitles.value.selectedId, 'embedded:4');

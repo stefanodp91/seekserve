@@ -20,6 +20,7 @@ class SsPlayerControlsConfig {
     this.torrentStatus,
     this.subtitleFiles = const [],
     this.subtitleFileUrl,
+    this.subtitleFileNames = const {},
     this.pendingSubtitleFiles = const {},
     this.extraSubtitles = const [],
     this.selectedExtraSubtitleId,
@@ -40,6 +41,9 @@ class SsPlayerControlsConfig {
 
   /// The address of one of [subtitleFiles], by its index.
   final String Function(int fileIndex)? subtitleFileUrl;
+
+  /// How the host calls [subtitleFiles], by index; the others by their names.
+  final Map<int, SsSubtitleFileName> subtitleFileNames;
   final Set<int> pendingSubtitleFiles;
   final List<SsExtraSubtitle> extraSubtitles;
   final String? selectedExtraSubtitleId;
@@ -331,6 +335,7 @@ class SsPlayerControlsController implements SsPlayerControls {
         strings: _config.strings,
         embedded: embedded,
         externalFiles: _config.subtitleFiles,
+        names: _config.subtitleFileNames,
         extras: _config.extraSubtitles,
         pending: _config.pendingSubtitleFiles,
       ),

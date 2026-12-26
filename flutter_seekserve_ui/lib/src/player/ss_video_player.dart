@@ -48,6 +48,10 @@ class SsVideoPlayer extends StatefulWidget {
   /// the menu leaves them out, as choosing one would show nothing.
   final Set<int> pendingSubtitleFiles;
 
+  /// How the menu calls the subtitle files of [torrentFiles], by index: one
+  /// without a name here goes by its file's.
+  final Map<int, SsSubtitleFileName> subtitleFileNames;
+
   /// Called after a seek. Receives the target position.
   final void Function(Duration position)? onSeek;
 
@@ -173,6 +177,7 @@ class SsVideoPlayer extends StatefulWidget {
     this.isFullscreen = false,
     this.onFullscreenToggle,
     this.torrentFiles = const [],
+    this.subtitleFileNames = const {},
     this.streamUrlBuilder,
     this.onFileSelectRequested,
     this.pendingSubtitleFiles = const {},
@@ -647,6 +652,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
               if (file.isSubtitle) file,
         ],
         subtitleFileUrl: widget.streamUrlBuilder,
+        subtitleFileNames: widget.subtitleFileNames,
         pendingSubtitleFiles: widget.pendingSubtitleFiles,
         extraSubtitles: widget.extraSubtitles,
         selectedExtraSubtitleId: widget.selectedExtraSubtitleId,

@@ -89,6 +89,14 @@ class SsSubtitleTrackInfo {
   final String? file;
 }
 
+/// How a host calls a subtitle file: [note] stands under [label].
+class SsSubtitleFileName {
+  const SsSubtitleFileName(this.label, {this.note});
+
+  final String label;
+  final String? note;
+}
+
 /// What a host can do once one of its subtitle choices is selected.
 abstract interface class SsSubtitleHost {
   /// The playback position.
@@ -353,6 +361,7 @@ List<SsTrackOption> ssSubtitleMenuOptions({
   required List<FileInfo> externalFiles,
   required List<SsExtraSubtitle> extras,
   Set<int> pending = const {},
+  Map<int, SsSubtitleFileName> names = const {},
 }) =>
     [
       SsTrackOption(id: 'off', label: strings.subtitlesOff),
@@ -360,9 +369,12 @@ List<SsTrackOption> ssSubtitleMenuOptions({
       for (final t in embedded)
         SsTrackOption(id: 'embedded:${t.id}', label: t.title ?? t.language ?? strings.track(t.id), subtitle: t.language),
       for (final f in externalFiles)
-        pending.contains(f.index)
-            ? SsTrackOption(id: 'external:${f.index}', label: f.name, subtitle: strings.subtitlePending, enabled: false)
-            : SsTrackOption(id: 'external:${f.index}', label: f.name),
+        SsTrackOption(
+          id: 'external:${f.index}',
+          label: names[f.index]?.label ?? f.name,
+          subtitle: pending.contains(f.index) ? strings.subtitlePending : names[f.index]?.note,
+          enabled: !pending.contains(f.index),
+        ),
     ];
 
 /// The host's line over the video, styled like the player's own subtitles.
