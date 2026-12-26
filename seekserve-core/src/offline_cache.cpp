@@ -91,9 +91,45 @@ static std::int64_t now_epoch() {
         std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
+namespace {
+
+// Several writes that wait for the disk once. Nothing stays open after it: a
+// write left open would keep all the next ones from the file.
+class Transaction {
+public:
+    explicit Transaction(sqlite3* db) : db_(db) { begun_ = run("BEGIN IMMEDIATE;"); }
+    ~Transaction() {
+        if (open()) run("ROLLBACK;");
+    }
+    Transaction(const Transaction&) = delete;
+    Transaction& operator=(const Transaction&) = delete;
+
+    // False when it never began, or when SQLite took it back by itself (a
+    // full disk, an I/O error): what is written then goes in alone.
+    bool open() const { return begun_ && sqlite3_get_autocommit(db_) == 0; }
+    void commit() { run("COMMIT;"); }
+
+private:
+    bool run(const char* sql) {
+        if (sqlite3_exec(db_, sql, nullptr, nullptr, nullptr) == SQLITE_OK) return true;
+        spdlog::error("OfflineCacheManager: {} failed: {}", sql, sqlite3_errmsg(db_));
+        return false;
+    }
+
+    sqlite3* db_;
+    bool begun_ = false;
+};
+
+}  // namespace
+
 void OfflineCacheManager::on_torrent_added(const TorrentId& id, const std::vector<FileInfo>& files) {
     std::lock_guard lock(mu_);
     if (!db_) return;
+
+    // All the files together, or none: one wait for the disk, not one for
+    // each (app #579).
+    Transaction write(db_);
+    if (!write.open()) return;
 
     const char* sql = R"(
         INSERT OR IGNORE INTO cache_entries
@@ -120,19 +156,24 @@ void OfflineCacheManager::on_torrent_added(const TorrentId& id, const std::vecto
         if (sqlite3_step(stmt) != SQLITE_DONE) {
             spdlog::warn("OfflineCacheManager: insert failed for {}/{}: {}",
                          id, f.index, sqlite3_errmsg(db_));
+            if (!write.open()) break;
         }
     }
 
     sqlite3_finalize(stmt);
+    if (write.open()) write.commit();
 }
 
 void OfflineCacheManager::on_progress_update(const TorrentId& id, FileIndex fi, float progress) {
     std::lock_guard lock(mu_);
     if (!db_) return;
 
+    // Told every second, the same for a paused torrent or a whole file: only
+    // a new one is written (app #562). The row tells, not a copy in memory: a
+    // write that failed is then tried again.
     const char* sql = R"(
-        UPDATE cache_entries SET progress = ?, last_access = ?
-        WHERE torrent_id = ? AND file_index = ?;
+        UPDATE cache_entries SET progress = ?1, last_access = ?2
+        WHERE torrent_id = ?3 AND file_index = ?4 AND progress IS NOT ?1;
     )";
 
     sqlite3_stmt* stmt = nullptr;
@@ -328,7 +369,9 @@ void OfflineCacheManager::save_torrent_uri(const TorrentId& id, const std::strin
     sqlite3_bind_text(stmt, 2, uri.c_str(), static_cast<int>(uri.size()), SQLITE_TRANSIENT);
     sqlite3_bind_int64(stmt, 3, now_epoch());
 
-    sqlite3_step(stmt);
+    if (sqlite3_step(stmt) != SQLITE_DONE) {
+        spdlog::error("OfflineCacheManager: URI of {} not saved: {}", id, sqlite3_errmsg(db_));
+    }
     sqlite3_finalize(stmt);
 }
 

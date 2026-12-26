@@ -294,6 +294,137 @@ TEST_F(OfflineCacheTest, SintelTorrentFiles) {
     }
 }
 
+// --- What it costs to write (app #579, #562) ---
+
+namespace {
+
+// Runs a statement over a connection of its own.
+void run_sql(const std::string& db_path, const char* sql) {
+    sqlite3* db = nullptr;
+    ASSERT_EQ(sqlite3_open(db_path.c_str(), &db), SQLITE_OK);
+    char* err = nullptr;
+    EXPECT_EQ(sqlite3_exec(db, sql, nullptr, nullptr, &err), SQLITE_OK) << (err ? err : "");
+    sqlite3_free(err);
+    sqlite3_close(db);
+}
+
+// While it lives, every database opened counts its commits and checks its
+// foreign keys (off by default, and no table of the cache has any).
+class WatchedDatabases {
+public:
+    WatchedDatabases() {
+        commits() = 0;
+        sqlite3_auto_extension(on_open_entry());
+    }
+    ~WatchedDatabases() { sqlite3_cancel_auto_extension(on_open_entry()); }
+
+    static int& commits() {
+        static int n = 0;
+        return n;
+    }
+
+private:
+    static int on_commit(void*) {
+        ++commits();
+        return 0;
+    }
+    static int on_open(sqlite3* db, char**, const sqlite3_api_routines*) {
+        sqlite3_commit_hook(db, on_commit, nullptr);
+        return sqlite3_exec(db, "PRAGMA foreign_keys=ON;", nullptr, nullptr, nullptr);
+    }
+    static void (*on_open_entry())() { return reinterpret_cast<void (*)()>(on_open); }
+};
+
+constexpr int kManyFiles = 300;
+
+std::vector<seekserve::FileInfo> many_files() {
+    std::vector<seekserve::FileInfo> files;
+    for (int i = 0; i < kManyFiles; ++i) {
+        files.push_back({i, "Season/" + std::to_string(i) + ".mkv", 1000, i * 1000, i, i + 1});
+    }
+    return files;
+}
+
+}  // namespace
+
+// Each commit waits for the disk: a torrent of 300 files waited 300 times.
+TEST_F(OfflineCacheTest, TheFilesOfATorrentAreOneWrite) {
+    WatchedDatabases watched;
+    seekserve::OfflineCacheManager cache(make_config());
+    watched.commits() = 0;
+
+    cache.on_torrent_added("abc123", many_files());
+
+    EXPECT_EQ(watched.commits(), 1);
+    EXPECT_EQ(cache.list_cached().size(), static_cast<std::size_t>(kManyFiles));
+}
+
+TEST_F(OfflineCacheTest, AFileRefusedLeavesTheOthers) {
+    seekserve::OfflineCacheManager cache(make_config());
+    run_sql(db_path_, "CREATE TRIGGER t BEFORE INSERT ON cache_entries WHEN NEW.file_index = 150 "
+                      "BEGIN SELECT RAISE(ABORT, 'no'); END;");
+
+    cache.on_torrent_added("abc123", many_files());
+
+    EXPECT_EQ(cache.list_cached().size(), static_cast<std::size_t>(kManyFiles - 1));
+}
+
+// On a full disk SQLite may take the whole write back by itself: what comes
+// after must not go in file by file, and the next add writes it all.
+TEST_F(OfflineCacheTest, AWriteTakenBackLeavesNoneOfTheFiles) {
+    seekserve::OfflineCacheManager cache(make_config());
+    run_sql(db_path_, "CREATE TRIGGER t BEFORE INSERT ON cache_entries WHEN NEW.file_index = 150 "
+                      "BEGIN SELECT RAISE(ROLLBACK, 'disk full'); END;");
+
+    cache.on_torrent_added("abc123", many_files());
+    EXPECT_TRUE(cache.list_cached().empty());
+
+    run_sql(db_path_, "DROP TRIGGER t;");
+    cache.on_torrent_added("abc123", many_files());
+    EXPECT_EQ(cache.list_cached().size(), static_cast<std::size_t>(kManyFiles));
+}
+
+// A commit that fails leaves the write open: whatever was saved after it
+// would never reach the file.
+TEST_F(OfflineCacheTest, AfterACommitThatFailsTheNextWritesAreKept) {
+    WatchedDatabases watched;
+    // A row whose torrent is missing is refused only by the commit.
+    run_sql(db_path_, "CREATE TABLE parents (id TEXT PRIMARY KEY);"
+                      "CREATE TABLE cache_entries (torrent_id TEXT NOT NULL REFERENCES parents(id) "
+                      "DEFERRABLE INITIALLY DEFERRED, file_index INTEGER NOT NULL, file_path TEXT, "
+                      "file_size INTEGER, progress REAL, offline_ready INTEGER, last_access INTEGER, "
+                      "added_at INTEGER, PRIMARY KEY (torrent_id, file_index));");
+    seekserve::OfflineCacheManager cache(make_config());
+
+    cache.on_torrent_added("abc123", make_test_files());
+    cache.save_torrent_uri("def456", "magnet:?xt=urn:btih:def456");
+
+    seekserve::OfflineCacheManager next_start(make_config());
+    EXPECT_EQ(next_start.list_torrent_uris().size(), 1u);
+    EXPECT_TRUE(next_start.list_cached().empty());
+}
+
+// The engine tells the progress every second, the same for a paused torrent
+// or a whole file: only a new one is written.
+TEST_F(OfflineCacheTest, TheSameProgressIsNotWrittenAgain) {
+    seekserve::OfflineCacheManager cache(make_config());
+    cache.on_torrent_added("abc123", make_test_files());
+    cache.on_progress_update("abc123", 1, 0.3f);
+    run_sql(db_path_, "UPDATE cache_entries SET last_access = 1;");
+    auto last_access = [&] {
+        for (const auto& e : cache.list_cached()) {
+            if (e.file_index == 1) return std::chrono::system_clock::to_time_t(e.last_access);
+        }
+        return std::time_t{0};
+    };
+
+    cache.on_progress_update("abc123", 1, 0.3f);
+    EXPECT_EQ(last_access(), 1);
+
+    cache.on_progress_update("abc123", 1, 0.4f);
+    EXPECT_GT(last_access(), 1);
+}
+
 // --- Resume data (app WORK-29, wave P2b) ---
 
 namespace {

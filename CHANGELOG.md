@@ -23,6 +23,14 @@
   After a format tried again, ▶/⏸ listened to the player that was gone.
 - The subtitles menu no longer lists the torrent's files when there is no `streamUrlBuilder` to open them.
 
+### Fixed — The database waits for the disk once, and only when something changed (app #579, #562)
+
+- A torrent added wrote its files to `cache_entries` one by one, each with its own wait for the disk: 300 for 300 files.
+  They are one write now: all of them or, if SQLite takes it back, none.
+- The progress of each file being read was written every second even when it was the same, for a paused torrent or a whole
+  file too. Only a new one is written; `last_access` now moves with it.
+- A torrent's URI that could not be saved is said in the log.
+
 ### Changed — The engine's state is free while the disk is written every second (app #580)
 
 - Every second the engine asked libtorrent for the state of each torrent being read and wrote its progress to the database
