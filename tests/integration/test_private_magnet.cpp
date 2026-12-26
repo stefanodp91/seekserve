@@ -210,8 +210,9 @@ TEST_F(PrivateMagnet, AnEmptyMarkTakesOnlyThePeerExchange) {
 
     ASSERT_TRUE(metadata_kept(added.value()));
 
+    // The row with the metadata may be saved before the peer exchange goes.
+    EXPECT_TRUE(wait_for([&] { return pex_off(kept(added.value())); }));
     EXPECT_EQ(kept(added.value()).trackers, (Trackers{kSource, kAdded}));
-    EXPECT_TRUE(pex_off(kept(added.value())));
 }
 
 // The process died after the metadata and before the trackers went: what it
