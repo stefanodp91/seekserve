@@ -17,10 +17,12 @@ import 'ss_player_recovery.dart';
 import 'ss_player_unstick.dart';
 import 'ss_player_unstick_of.dart';
 import 'ss_player_timeline.dart';
+import 'ss_player_tracks.dart';
 import 'ss_reopen_memory.dart';
 import 'ss_position_reporter.dart';
 import 'ss_strings.dart';
 import 'ss_subtitle_choice.dart';
+import 'ss_subtitle_put_back.dart';
 
 /// Complete video player widget with overlay controls, seek bar,
 /// buffering indicator, and fullscreen toggle.
@@ -232,6 +234,10 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
   SsPlayerUnstick? _unstick;
   SsSubtitleHostController? _subtitleHost;
   StreamSubscription<Tracks>? _tracks;
+  SsSubtitlePutBack? _putBack;
+
+  /// The subtitle tracks from a file, as told to the host.
+  Map<String, String> _subtitleFiles = const {};
 
   /// What the controls read and ask, over each player this widget opens.
   late final SsPlayerControlsController _controls = SsPlayerControlsController(_controlsConfig());
@@ -287,6 +293,9 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     _controls.configure(_controlsConfig());
     if (old.streamUrl != widget.streamUrl) {
       _probeAndPlay();
+    } else {
+      // Not while the tree builds: the host may be told of it.
+      scheduleMicrotask(() => _putBack?.changed());
     }
   }
 
@@ -348,13 +357,21 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     _controls.attach(_player!, timeline, _subtitleHost!);
     // Only a loaded file's tracks: opening the stream again lists none for
     // a moment (app BUG-828).
+    final putBack = _putBack = SsSubtitlePutBack(
+      wanted: () => widget.initialSubtitle,
+      restorable: _restorable,
+      apply: (choice) => unawaited(_applySubtitle(choice)),
+    );
+    _subtitleFiles = const {};
+    final opened = _player!;
+    unawaited(ssWatchTracksInUse(opened, (inUse) => _heardTracksInUse(opened, inUse)));
     _tracks = _player!.stream.tracks.listen((tracks) {
-      final subtitles = ssSubtitleTracksToTell(tracks);
+      final subtitles = ssSubtitleTracksToTell(tracks, files: _subtitleFiles);
       if (subtitles == null) return;
       widget.onSubtitleTracks?.call(subtitles);
       widget.onAudioTracks?.call(ssAudioTrackInfos(tracks.audio));
+      putBack.loaded();
     });
-    unawaited(_putBackSubtitle(_player!));
     final watch = _watch;
     _unstick = _unstickFor(url, _player!, _videoController!, watch, timeline);
 
@@ -457,6 +474,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     _unstick = null;
     unawaited(_tracks?.cancel());
     _tracks = null;
+    _putBack = null;
     _subtitleHost?.dispose();
     _subtitleHost = null;
     _timeline?.dispose();
@@ -522,31 +540,28 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
   /// default ones.
   static const _tracksTimeout = Duration(seconds: 15);
 
-  /// Puts back [SsVideoPlayer.initialSubtitle] once [player] knows the
-  /// file's tracks.
-  Future<void> _putBackSubtitle(Player player) async {
-    final choice = widget.initialSubtitle;
-    if (choice == null) return;
-    try {
-      final tracks = await player.stream.tracks.firstWhere(ssTracksLoaded).timeout(_tracksTimeout);
-      if (!mounted || !identical(player, _player)) return;
-      final files = [for (final f in widget.torrentFiles) if (f.isSubtitle) f.index];
-      final restored = ssSubtitleToRestore(
+  /// [choice] as this player can take it now; null when it cannot.
+  SsSubtitleChoice? _restorable(SsSubtitleChoice choice) => ssSubtitleToRestore(
         choice,
-        ssSubtitleTrackInfos(tracks.subtitle),
-        files,
+        ssSubtitleTrackInfos(_player?.state.tracks.subtitle ?? const []),
+        [for (final f in widget.torrentFiles) if (f.isSubtitle) f.index],
         pending: widget.pendingSubtitleFiles,
       );
-      if (restored != null) await _applySubtitle(restored);
-    } on TimeoutException {
-      // The file did not load in time: its default subtitle stays.
-    } on StateError {
-      // The player was disposed while waiting.
-    }
+
+  /// What [player] uses now: the menus tick it, and the host learns which
+  /// tracks come from a file outside the video.
+  void _heardTracksInUse(Player player, SsTracksInUse inUse) {
+    if (!mounted || !identical(player, _player)) return;
+    _controls.heardTracksInUse(inUse);
+    if (mapEquals(inUse.subtitleFiles, _subtitleFiles)) return;
+    _subtitleFiles = inUse.subtitleFiles;
+    final tracks = ssSubtitleTracksToTell(player.state.tracks, files: _subtitleFiles);
+    if (tracks != null) widget.onSubtitleTracks?.call(tracks);
   }
 
   /// A subtitle chosen in the menu: on screen, then told to the host.
   Future<void> _chooseSubtitle(SsSubtitleChoice choice) async {
+    _putBack?.chosen();
     await _applySubtitle(choice);
     widget.onSubtitleChosen?.call(choice);
   }
@@ -631,6 +646,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
             for (final file in widget.torrentFiles)
               if (file.isSubtitle) file,
         ],
+        subtitleFileUrl: widget.streamUrlBuilder,
         pendingSubtitleFiles: widget.pendingSubtitleFiles,
         extraSubtitles: widget.extraSubtitles,
         selectedExtraSubtitleId: widget.selectedExtraSubtitleId,

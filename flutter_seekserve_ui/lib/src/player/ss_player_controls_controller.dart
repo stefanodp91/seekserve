@@ -8,6 +8,7 @@ import 'ss_extra_subtitles.dart';
 import 'ss_frame_notifier.dart';
 import 'ss_player_controls.dart';
 import 'ss_player_timeline.dart';
+import 'ss_player_tracks.dart';
 import 'ss_strings.dart';
 import 'ss_subtitle_choice.dart';
 import 'ss_track_selector.dart';
@@ -18,6 +19,7 @@ class SsPlayerControlsConfig {
     this.strings = const SsStrings(),
     this.torrentStatus,
     this.subtitleFiles = const [],
+    this.subtitleFileUrl,
     this.pendingSubtitleFiles = const {},
     this.extraSubtitles = const [],
     this.selectedExtraSubtitleId,
@@ -35,6 +37,9 @@ class SsPlayerControlsConfig {
 
   /// The subtitle files of the torrent that can be opened.
   final List<FileInfo> subtitleFiles;
+
+  /// The address of one of [subtitleFiles], by its index.
+  final String Function(int fileIndex)? subtitleFileUrl;
   final Set<int> pendingSubtitleFiles;
   final List<SsExtraSubtitle> extraSubtitles;
   final String? selectedExtraSubtitleId;
@@ -71,6 +76,9 @@ class SsPlayerControlsController implements SsPlayerControls {
   SsSubtitleHostController? _host;
   final _heard = <StreamSubscription<Object?>>[];
   bool _stands = false;
+
+  /// Null until the player says it: then what was asked of it counts.
+  SsTracksInUse? _inUse;
 
   /// Counts the jumps: only the last one says where the film goes.
   int _jumps = 0;
@@ -159,6 +167,12 @@ class SsPlayerControlsController implements SsPlayerControls {
     _tellWait();
   }
 
+  /// The tracks the player uses, as it says them itself.
+  void heardTracksInUse(SsTracksInUse inUse) {
+    _inUse = inUse;
+    _tellMenus();
+  }
+
   /// The player is about to go: what it still says changes nothing.
   void detach() {
     for (final one in _heard) {
@@ -170,6 +184,7 @@ class SsPlayerControlsController implements SsPlayerControls {
     _host = null;
     _timeline = null;
     _player = null;
+    _inUse = null;
   }
 
   void dispose() {
@@ -295,11 +310,22 @@ class SsPlayerControlsController implements SsPlayerControls {
                 subtitle: t.language,
               ),
         ],
-        selectedId: _player?.state.track.audio.id,
+        selectedId: _selectedAudio(),
       );
 
+  String? _selectedAudio() {
+    final inUse = _inUse;
+    if (inUse != null) return inUse.audio ?? 'no';
+    final asked = _player?.state.track.audio.id;
+    return asked == 'auto' ? null : asked;
+  }
+
   SsTrackMenu _subtitleMenu() {
-    final embedded = _embedded;
+    // A file the app offers is a track too once mpv reads it: there once.
+    final embedded = [
+      for (final t in _embedded)
+        if (_offeredFile(t.id) == null) t,
+    ];
     return SsTrackMenu(
       options: ssSubtitleMenuOptions(
         strings: _config.strings,
@@ -315,10 +341,21 @@ class SsPlayerControlsController implements SsPlayerControls {
   String? _selectedSubtitle(List<SsSubtitleTrackInfo> embedded) {
     final extra = _config.selectedExtraSubtitleId;
     if (extra != null) return 'extra:$extra';
-    final current = _player?.state.track.subtitle.id ?? 'no';
-    if (current == 'no' || current == 'auto') return 'off';
-    // A file of the torrent has no stable id in media_kit: not told.
+    final inUse = _inUse;
+    final current = inUse == null ? _player?.state.track.subtitle.id ?? 'no' : inUse.subtitle ?? 'no';
+    // Before anybody chooses, only the player knows what it shows.
+    if (current == 'no' || current == 'auto' && embedded.isEmpty) return 'off';
+    final file = _offeredFile(current);
+    if (file != null) return 'external:$file';
     return embedded.any((t) => t.id == current) ? 'embedded:$current' : null;
+  }
+
+  /// The index of the file behind track [id], among those the app offers.
+  int? _offeredFile(String id) {
+    final file = _inUse?.subtitleFiles[id];
+    final urlOf = _config.subtitleFileUrl;
+    if (file == null || urlOf == null) return null;
+    return _config.subtitleFiles.where((f) => ssTrackFile(urlOf(f.index)) == file).firstOrNull?.index;
   }
 
   // The app's own wait goes over a hold of the host, whose pause is the

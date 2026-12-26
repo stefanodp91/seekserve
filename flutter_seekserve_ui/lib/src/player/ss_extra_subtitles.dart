@@ -78,11 +78,15 @@ class SsHoldAction {
 
 /// A subtitle track the player knows: its player id, language and title.
 class SsSubtitleTrackInfo {
-  const SsSubtitleTrackInfo({required this.id, this.language, this.title});
+  const SsSubtitleTrackInfo({required this.id, this.language, this.title, this.file});
 
   final String id;
   final String? language;
   final String? title;
+
+  /// The file it is read from when it is not inside the video, once the
+  /// player says it (app #576).
+  final String? file;
 }
 
 /// What a host can do once one of its subtitle choices is selected.
@@ -319,9 +323,13 @@ List<SsAudioTrackInfo> ssAudioTrackInfos(List<AudioTrack> tracks) => [
     ];
 
 /// The player's tracks as [SsSubtitleTrackInfo], without `auto` and `no`.
-List<SsSubtitleTrackInfo> ssSubtitleTrackInfos(List<SubtitleTrack> tracks) => [
+List<SsSubtitleTrackInfo> ssSubtitleTrackInfos(
+  List<SubtitleTrack> tracks, {
+  Map<String, String> files = const {},
+}) => [
       for (final t in tracks)
-        if (t.id != 'auto' && t.id != 'no') SsSubtitleTrackInfo(id: t.id, language: t.language, title: t.title),
+        if (t.id != 'auto' && t.id != 'no')
+          SsSubtitleTrackInfo(id: t.id, language: t.language, title: t.title, file: files[t.id]),
     ];
 
 /// Whether the player shows its subtitles button: a track inside the video,

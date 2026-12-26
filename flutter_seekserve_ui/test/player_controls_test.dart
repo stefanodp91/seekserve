@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_seekserve/seekserve.dart';
 import 'package:flutter_seekserve_ui/flutter_seekserve_ui.dart';
 import 'package:flutter_seekserve_ui/src/player/ss_player_controls_controller.dart';
+import 'package:flutter_seekserve_ui/src/player/ss_player_tracks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
 
@@ -305,6 +306,67 @@ void main() {
       ));
       expect(controls.subtitles.value.selectedId, 'extra:translated');
       expect(controls.subtitles.value.options.last, isA<SsTrackOption>().having((o) => o.enabled, 'enabled', isFalse));
+    });
+
+    group('with nobody having chosen (app #576)', () {
+      late SsPlayerControlsController controls;
+      late _Opened open;
+
+      setUp(() {
+        controls = SsPlayerControlsController(SsPlayerControlsConfig(
+          subtitleFiles: const [
+            FileInfo(index: 7, path: 'film.srt', size: 10),
+            FileInfo(index: 8, path: 'Subs/2 it.srt', size: 10),
+          ],
+          subtitleFileUrl: (index) => index == 7 ? 'file:///a/film.srt' : 'file:///a/Subs/2%20it.srt',
+        ));
+        open = _Opened()..to(controls);
+        open.player.saysTracks(audio: const [_english, _italian], subtitles: const [_forced, SubtitleTrack('4', null, null)]);
+      });
+
+      List<String> ids() => [for (final o in controls.subtitles.value.options) o.id];
+
+      test('without the player\'s word nothing is ticked', () {
+        expect(controls.subtitles.value.selectedId, isNull);
+        expect(controls.audio.value.selectedId, isNull);
+      });
+
+      test('the track the player shows is ticked, and the voice it plays', () {
+        controls.heardTracksInUse(const SsTracksInUse(audio: '2', subtitle: '3'));
+        expect(controls.subtitles.value.selectedId, 'embedded:3');
+        expect(controls.audio.value.selectedId, '2');
+      });
+
+      test('none shown, «Off» is', () {
+        controls.heardTracksInUse(const SsTracksInUse(audio: '1'));
+        expect(controls.subtitles.value.selectedId, 'off');
+      });
+
+      test('a file the app offers is there once, and ticked', () {
+        controls.heardTracksInUse(const SsTracksInUse(subtitle: '4', subtitleFiles: {'4': '/a/Subs/2 it.srt'}));
+        expect(controls.subtitles.value.selectedId, 'external:8');
+        expect(ids(), ['off', 'embedded:3', 'external:7', 'external:8']);
+      });
+
+      test('a file the app does not offer stays a track', () {
+        controls.heardTracksInUse(const SsTracksInUse(subtitle: '4', subtitleFiles: {'4': '/b/other.srt'}));
+        expect(controls.subtitles.value.selectedId, 'embedded:4');
+        expect(ids(), contains('embedded:4'));
+      });
+
+      test('a choice of the app comes first', () {
+        controls
+          ..heardTracksInUse(const SsTracksInUse(subtitle: '3'))
+          ..configure(const SsPlayerControlsConfig(extraSubtitles: [_translated], selectedExtraSubtitleId: 'translated'));
+        expect(controls.subtitles.value.selectedId, 'extra:translated');
+      });
+
+      test('another player says its own', () {
+        controls.heardTracksInUse(const SsTracksInUse(subtitle: '3'));
+        final next = _Opened()..to(controls);
+        next.player.saysTracks(subtitles: const [_forced]);
+        expect(controls.subtitles.value.selectedId, isNull);
+      });
     });
 
     test('are told only when they change', () {

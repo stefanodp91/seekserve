@@ -109,5 +109,5 @@ bool ssTracksLoaded(Tracks tracks) =>
 /// stream again (an unstick or a seek far away): its list is empty then,
 /// and the host would take the video for one without subtitles (app
 /// BUG-828).
-List<SsSubtitleTrackInfo>? ssSubtitleTracksToTell(Tracks tracks) =>
-    ssTracksLoaded(tracks) ? ssSubtitleTrackInfos(tracks.subtitle) : null;
+List<SsSubtitleTrackInfo>? ssSubtitleTracksToTell(Tracks tracks, {Map<String, String> files = const {}}) =>
+    ssTracksLoaded(tracks) ? ssSubtitleTrackInfos(tracks.subtitle, files: files) : null;

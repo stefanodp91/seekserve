@@ -351,7 +351,7 @@ void main() {
       await tester.pumpAndSettle();
       final menu = tester.widget<SsTrackSelector>(find.byType(SsTrackSelector));
       expect([for (final o in menu.options) o.id], ['no', '1', '2']);
-      expect(menu.selectedId, 'auto');
+      expect(menu.selectedId, isNull, reason: 'the player has not said which');
       menu.onSelected('2');
       await tester.pumpAndSettle();
       expect(b.player.asked, ['audio 2']);
@@ -373,7 +373,7 @@ void main() {
 
       var open = await menu();
       expect([for (final o in open.options) o.id], ['off', 'extra:translated', 'embedded:3', 'external:7']);
-      expect(open.selectedId, 'off');
+      expect(open.selectedId, isNull, reason: 'the player has not said which');
       open.onSelected('embedded:3');
       await tester.pumpAndSettle();
       expect((b.chosen.single as SsSubtitleEmbedded).id, '3');
