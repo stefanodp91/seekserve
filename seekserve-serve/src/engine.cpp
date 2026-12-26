@@ -1458,65 +1458,7 @@ void SeekServeEngine::start_tick_timer() {
 void SeekServeEngine::on_tick(const boost::system::error_code& ec) {
     if (ec) return;
 
-    {
-        std::lock_guard lock(mu_);
-        for (auto& [id, state] : states_) {
-            if (!state->scheduler) continue;
-            auto handle = sessions_->get_handle(id);
-            if (!handle.is_valid()) continue;
-            auto st = handle.status(lt::torrent_handle::query_pieces);
-
-            // Pieces libtorrent has but the index missed (a completion
-            // between select_file's snapshot and the new state, or a
-            // dropped alert) would keep a stream waiting forever.
-            if (state->mapper && st.pieces.size() > 0) {
-                int end = std::min(state->mapper->end_piece(), st.pieces.size());
-                bool added = false;
-                for (int p = state->mapper->first_piece(); p < end; ++p) {
-                    if (!state->avail.is_complete(p) &&
-                        st.pieces.get_bit(lt::piece_index_t{p})) {
-                        state->avail.mark_complete(p);
-                        state->scheduler->on_piece_complete(p);
-                        added = true;
-                    }
-                }
-                if (added && state->source) state->source->notify_piece_complete();
-            }
-
-            state->scheduler->tick(handle, st);
-            if (state->focus &&
-                state->focus->over(state->avail, StartupFocus::Clock::now())) {
-                end_startup_focus(id, *state, handle);
-            }
-            if (state->wait_focus && state->wait_focus->on()) {
-                const PieceIndex awaited = awaited_piece(*state);
-                const auto stats = awaited == kNoPiece
-                                       ? std::nullopt
-                                       : piece_stats(id, handle, awaited);
-                const int done = stats ? stats->done : 0;
-                const bool sends_it = stats && someone_sends_it(*stats);
-                if (state->wait_focus->due(awaited, done, sends_it,
-                                           WaitFocusWatch::Clock::now())) {
-                    ask_first(id, *state, handle, awaited);
-                }
-            }
-
-            // Update cache progress for selected file
-            if (state->selected_file >= 0 && state->mapper) {
-                int first = state->mapper->first_piece();
-                int end = state->mapper->end_piece();
-                int completed = 0;
-                for (int p = first; p < end; ++p) {
-                    if (state->avail.is_complete(p)) ++completed;
-                }
-                int total = end - first;
-                float progress = total > 0
-                    ? static_cast<float>(completed) / static_cast<float>(total)
-                    : 0.0f;
-                cache_->on_progress_update(id, state->selected_file, progress);
-            }
-        }
-    }
+    for (const auto& id : read_torrents()) tick_reader(id);
 
     // Torrents that changed are saved again every resume_save_interval: a
     // process killed without warning loses at most that much.
@@ -1541,6 +1483,91 @@ void SeekServeEngine::on_tick(const boost::system::error_code& ec) {
     tick_timer_->async_wait([this](const boost::system::error_code& ec2) {
         on_tick(ec2);
     });
+}
+
+std::vector<TorrentId> SeekServeEngine::read_torrents() const {
+    std::lock_guard lock(mu_);
+    std::vector<TorrentId> ids;
+    for (const auto& [id, state] : states_) {
+        if (state->scheduler) ids.push_back(id);
+    }
+    return ids;
+}
+
+void SeekServeEngine::tick_reader(const TorrentId& id) {
+    auto handle = sessions_->get_handle(id);
+    if (!handle.is_valid()) return;
+    lt::torrent_status st;
+    // libtorrent throws on a handle whose torrent went in between.
+    try {
+        st = handle.status(lt::torrent_handle::query_pieces);
+    } catch (const std::exception& e) {
+        spdlog::debug("Engine: torrent {} went before its tick: {}", id, e.what());
+        return;
+    }
+
+    PieceIndex awaited = kNoPiece;
+    bool watch_wait = false;
+    FileIndex file = -1;
+    float progress = 0.0f;
+    {
+        std::lock_guard lock(mu_);
+        auto* state = find_state(id);
+        if (!state || !state->scheduler) return;
+        take_missed_pieces(*state, st);
+        state->scheduler->tick(handle, st);
+        if (state->focus && state->focus->over(state->avail, StartupFocus::Clock::now())) {
+            end_startup_focus(id, *state, handle);
+        }
+        watch_wait = state->wait_focus && state->wait_focus->on();
+        if (watch_wait) awaited = awaited_piece(*state);
+        file = state->selected_file;
+        progress = reader_progress(*state);
+    }
+
+    if (watch_wait) tick_wait_focus(id, handle, awaited);
+    if (file >= 0) cache_->on_progress_update(id, file, progress);
+}
+
+void SeekServeEngine::take_missed_pieces(TorrentState& state, const lt::torrent_status& st) {
+    if (!state.mapper || st.pieces.size() == 0) return;
+    const int end = std::min(state.mapper->end_piece(), st.pieces.size());
+    bool added = false;
+    for (int p = state.mapper->first_piece(); p < end; ++p) {
+        if (state.avail.is_complete(p) || !st.pieces.get_bit(lt::piece_index_t{p})) continue;
+        state.avail.mark_complete(p);
+        state.scheduler->on_piece_complete(p);
+        added = true;
+    }
+    if (added && state.source) state.source->notify_piece_complete();
+}
+
+float SeekServeEngine::reader_progress(const TorrentState& state) {
+    if (!state.mapper) return 0.0f;
+    const int first = state.mapper->first_piece();
+    const int end = state.mapper->end_piece();
+    if (end <= first) return 0.0f;
+    int completed = 0;
+    for (int p = first; p < end; ++p) {
+        if (state.avail.is_complete(p)) ++completed;
+    }
+    return static_cast<float>(completed) / static_cast<float>(end - first);
+}
+
+void SeekServeEngine::tick_wait_focus(const TorrentId& id, lt::torrent_handle& handle,
+                                      PieceIndex awaited) {
+    const auto stats = awaited == kNoPiece ? std::nullopt : piece_stats(id, handle, awaited);
+    const int done = stats ? stats->done : 0;
+    const bool sends_it = stats && someone_sends_it(*stats);
+
+    std::lock_guard lock(mu_);
+    auto* state = find_state(id);
+    // The reader may have moved, or another one come, while libtorrent
+    // answered: nothing is asked first for a piece nobody waits for.
+    if (!state || !state->wait_focus || awaited_piece(*state) != awaited) return;
+    if (state->wait_focus->due(awaited, done, sends_it, WaitFocusWatch::Clock::now())) {
+        ask_first(id, *state, handle, awaited);
+    }
 }
 
 void SeekServeEngine::give_wanted_pieces(const TorrentId& id) {

@@ -23,6 +23,12 @@
   After a format tried again, ▶/⏸ listened to the player that was gone.
 - The subtitles menu no longer lists the torrent's files when there is no `streamUrlBuilder` to open them.
 
+### Changed — The engine's state is free while the disk is written every second (app #580)
+
+- Every second the engine asked libtorrent for the state of each torrent being read and wrote its progress to the database
+  with the engine's state locked: a new request of a reader and the pieces that arrived waited for the disk. Now it asks
+  before and writes after. The write still happens on the thread that accepts the connections.
+
 ### Fixed — Two readers in two big pieces no longer read them again at every chunk (app #577)
 
 - A stream keeps the pieces it reads through libtorrent up to `piece_cache_bytes`. The player and the passenger of the

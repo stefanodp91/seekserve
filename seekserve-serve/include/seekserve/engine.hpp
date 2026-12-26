@@ -264,6 +264,21 @@ private:
     void wire_alerts();
     void start_tick_timer();
     void on_tick(const boost::system::error_code& ec);
+    // The torrents a reader reads.
+    std::vector<TorrentId> read_torrents() const;
+    // The second of one of them. What asks libtorrent or writes to the
+    // database goes with mu_ free: the alerts and the requests of the
+    // readers do not wait for the disk (app #580).
+    void tick_reader(const TorrentId& id);
+    // Pieces libtorrent has but the index missed (a completion between
+    // select_file's snapshot and the new state, or a dropped alert) would
+    // keep a stream waiting forever. Called with mu_ held.
+    static void take_missed_pieces(TorrentState& state, const lt::torrent_status& st);
+    // How much of the reader's file is there, 0 to 1. Called with mu_ held.
+    static float reader_progress(const TorrentState& state);
+    // Asks the piece a reader waits for first, when it is time (app BUG-246,
+    // DEC-670). Called without mu_: it asks libtorrent.
+    void tick_wait_focus(const TorrentId& id, lt::torrent_handle& handle, PieceIndex awaited);
     TorrentState* find_state(const TorrentId& id);
     void fire_event(const std::string& type, const std::string& data);
     // A private torrent (BEP 27) whose saved magnet has marks
