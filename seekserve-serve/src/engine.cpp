@@ -329,24 +329,22 @@ void SeekServeEngine::wire_alerts() {
             resume_data_answered();
         });
 
-    // libtorrent has looked at the files of a torrent. What it found there is
-    // written, and the answers about a restored one have its pieces from
-    // here: in order with those answers, in one queue.
+    // libtorrent has looked at the files of a restored torrent: from here its
+    // answers have the pieces. In order with those answers, in one queue.
     sessions_->alert_dispatcher().on<lt::torrent_checked_alert>(
         [this](const lt::torrent_checked_alert& a) {
-            written_of(a.handle)->on_flushed();
             if (auto found = sessions_->id_of(a.handle)) files_looked_at(*found);
         });
 
     // What is in the files of each torrent (app #582).
     sessions_->alert_dispatcher().on<lt::cache_flushed_alert>(
-        [this](const lt::cache_flushed_alert& a) { written_of(a.handle)->on_flushed(); });
+        [this](const lt::cache_flushed_alert& a) { tell_written(a.handle, &WrittenPieces::on_flushed); });
     sessions_->alert_dispatcher().on<lt::file_error_alert>(
-        [this](const lt::file_error_alert& a) { written_of(a.handle)->on_file_error(); });
+        [this](const lt::file_error_alert& a) { tell_written(a.handle, &WrittenPieces::on_file_error); });
     sessions_->alert_dispatcher().on<lt::state_changed_alert>(
         [this](const lt::state_changed_alert& a) {
             if (a.state != lt::torrent_status::checking_resume_data) return;
-            written_of(a.handle)->forget();
+            tell_written(a.handle, &WrittenPieces::forget);
         });
     sessions_->alert_dispatcher().on<lt::torrent_removed_alert>(
         [this](const lt::torrent_removed_alert& a) {
@@ -526,7 +524,7 @@ void SeekServeEngine::try_again_after_error(const lt::torrent_handle& handle, co
 void SeekServeEngine::check_files_again(const lt::torrent_handle& handle) {
     // Now, not only when libtorrent says so: a stream opened in between must
     // not trust what was written before.
-    written_of(handle)->forget();
+    tell_written(handle, &WrittenPieces::forget);
     handle.force_recheck();
 }
 
@@ -1701,6 +1699,12 @@ std::shared_ptr<WrittenPieces> SeekServeEngine::written_of(const lt::torrent_han
     auto& pieces = written_[handle];
     if (!pieces) pieces = std::make_shared<WrittenPieces>();
     return pieces;
+}
+
+void SeekServeEngine::tell_written(const lt::torrent_handle& handle, void (WrittenPieces::*what)()) {
+    std::lock_guard lock(written_mu_);
+    auto it = written_.find(handle);
+    if (it != written_.end()) ((*it->second).*what)();
 }
 
 SeekServeEngine::TorrentState* SeekServeEngine::find_state(const TorrentId& id) {

@@ -322,6 +322,9 @@ private:
     // The pieces of a torrent known to be in its files (app #582). By handle:
     // a torrent removed and added again is another one.
     std::shared_ptr<WrittenPieces> written_of(const lt::torrent_handle& handle);
+    // Nothing for a torrent with no such pieces: libtorrent still flushes one
+    // already removed.
+    void tell_written(const lt::torrent_handle& handle, void (WrittenPieces::*what)());
     // One request was answered, with data or with nothing to write.
     void resume_data_answered();
     // Asks for every torrent and waits for the answers, up to

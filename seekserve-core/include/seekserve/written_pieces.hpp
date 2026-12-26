@@ -19,8 +19,7 @@ class WrittenPieces {
 public:
     // piece_finished_alert: verified, maybe not written yet.
     void on_verified(PieceIndex piece);
-    // cache_flushed_alert, and torrent_checked_alert: the pieces verified
-    // until now are in the files.
+    // cache_flushed_alert: the pieces verified until now are in the files.
     void on_flushed();
     // file_error_alert: a write may have failed, no flush tells whose.
     void on_file_error();

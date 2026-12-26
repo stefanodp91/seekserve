@@ -164,14 +164,24 @@ protected:
         return film_.substr(static_cast<std::size_t>(piece) * kPiece, kPiece);
     }
 
+    // The torrent with every wanted piece verified and the write of the held
+    // one waiting. Slow until the files are chosen: a write held before that
+    // would hold the choice too.
+    void download_with_a_held_write(const HeldWrite& write, FileIndex behind) {
+        proxy_.limit_download(kPiece / 2);
+        add();
+        EXPECT_TRUE(engine_->set_wanted_files(id_, 0, behind));
+        std::this_thread::sleep_for(100ms);
+        proxy_.limit_download(0);
+        EXPECT_TRUE(wait_for([&] { return write.reached() && verified(); }))
+            << engine_->get_status_json(id_);
+    }
+
     // The stream opened again with the write of kHeldPiece held: what it
     // gives of that piece, let go once the stream has had time to answer.
     std::string read_while_written(FileIndex behind) {
         HeldWrite write(kHeldPiece);
-        add();
-        EXPECT_TRUE(engine_->set_wanted_files(id_, 0, behind));
-        EXPECT_TRUE(wait_for([&] { return write.reached() && verified(); }))
-            << engine_->get_status_json(id_);
+        download_with_a_held_write(write, behind);
         EXPECT_TRUE(engine_->select_file(id_, 0));
         auto answer = std::async(std::launch::async, [&] { return read(kHeldPiece); });
         answer.wait_for(500ms);
@@ -211,6 +221,42 @@ TEST_F(WrittenPiecesTest, AFileAlreadyWrittenIsReadFromTheFile) {
         for (int p = 0; p < kFilePieces; ++p) EXPECT_EQ(read(p), right(p)) << p;
         return status().value("piece_reads", -1) == 0;
     })) << engine_->get_status_json(id_);
+}
+
+// A download under way: nothing but the stream's opening asks for the flush.
+TEST_F(WrittenPiecesTest, AnUnfinishedFileIsReadFromTheFileWhereItIsWritten) {
+    proxy_.limit_download(kPiece);
+    add();
+    ASSERT_TRUE(engine_->select_file(id_, 0));
+    EXPECT_EQ(read(0), right(0));
+
+    EXPECT_TRUE(wait_for([&] {
+        EXPECT_TRUE(engine_->select_file(id_, 0));
+        std::this_thread::sleep_for(20ms);
+        EXPECT_EQ(read(0), right(0));
+        return status().value("piece_reads", -1) == 0;
+    }, 2s)) << engine_->get_status_json(id_);
+    EXPECT_FALSE(verified());
+}
+
+// The app asks once what becomes of a share: bytes that are there but not
+// written yet are no reason to say it is not known.
+TEST_F(WrittenPiecesTest, AShareIsKnownWhileItsFileIsWritten) {
+    SubtitleTrack lines;
+    lines.language = "ita";
+    lines.cues = {{500, 2000, "Riga"}};
+    HeldWrite write(kHeldPiece);
+    download_with_a_held_write(write, /*behind=*/1);
+    auto share = engine_->open_share(
+        id_, 0, "127.0.0.1", "127.0.0.1",
+        std::make_shared<const SubtitleTrack>(checked_subtitle_track(lines).value()));
+    ASSERT_TRUE(share);
+    auto state = std::async(std::launch::async, [&, id = share.value().id] {
+        return engine_->share_subtitles(id).value().state;
+    });
+    state.wait_for(500ms);
+    write.let_go();
+    EXPECT_EQ(state.get(), SubtitleShareState::unsupported);
 }
 
 }  // namespace
