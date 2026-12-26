@@ -13,9 +13,21 @@ void WrittenPieces::on_verified(PieceIndex piece) {
     pieces_[i] = State::verified;
 }
 
-void WrittenPieces::on_flushed() { move_all(State::verified, State::written); }
+void WrittenPieces::on_flushed() {
+    std::lock_guard lock(mu_);
+    std::replace(pieces_.begin(), pieces_.end(), State::verified, State::written);
+}
 
-void WrittenPieces::on_file_error() { move_all(State::verified, State::doubtful); }
+bool WrittenPieces::on_file_error(const std::vector<bool>& had) {
+    std::lock_guard lock(mu_);
+    bool any = false;
+    for (std::size_t i = 0; i < pieces_.size(); ++i) {
+        if (pieces_[i] == State::unknown || (i < had.size() && had[i])) continue;
+        pieces_[i] = State::lost;
+        any = true;
+    }
+    return any;
+}
 
 void WrittenPieces::on_files_in_place(std::vector<bool> files) {
     std::lock_guard lock(mu_);
@@ -43,13 +55,8 @@ bool WrittenPieces::any_waits() const {
 bool WrittenPieces::any_in_doubt() const {
     std::lock_guard lock(mu_);
     return std::any_of(pieces_.begin(), pieces_.end(), [](State state) {
-        return state == State::verified || state == State::doubtful;
+        return state == State::verified || state == State::lost;
     });
-}
-
-void WrittenPieces::move_all(State from, State to) {
-    std::lock_guard lock(mu_);
-    std::replace(pieces_.begin(), pieces_.end(), from, to);
 }
 
 } // namespace seekserve

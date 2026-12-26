@@ -25,8 +25,10 @@ public:
     // cache_flushed_alert, and torrent_checked_alert: the pieces verified
     // until now are in the files.
     void on_flushed();
-    // file_error_alert: a write may have failed, no flush tells whose.
-    void on_file_error();
+    // file_error_alert: a write may have failed, and libtorrent takes back the
+    // piece. `had`: the pieces it has now, by index. Whether one known here is
+    // not among them.
+    bool on_file_error(const std::vector<bool>& had);
     // file_prio_alert: the files libtorrent now writes to and has moved the
     // pieces of the part file to, by index. The others are not in place.
     void on_files_in_place(std::vector<bool> files);
@@ -37,15 +39,12 @@ public:
     bool has(PieceIndex piece, FileIndex file) const;
     // Whether a verified piece may still have to be written.
     bool any_waits() const;
-    // Whether a verified piece may not be written: it waits, or an error came
-    // before the flush that would have told.
+    // Whether a piece verified once may not be written: it waits, or its write
+    // failed and it has not come again.
     bool any_in_doubt() const;
 
 private:
-    enum class State : std::uint8_t { unknown, verified, written, doubtful };
-
-    // Every piece in `from` goes to `to`.
-    void move_all(State from, State to);
+    enum class State : std::uint8_t { unknown, verified, written, lost };
 
     mutable std::mutex mu_;
     std::vector<State> pieces_;

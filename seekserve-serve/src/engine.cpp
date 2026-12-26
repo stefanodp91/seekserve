@@ -356,7 +356,7 @@ void SeekServeEngine::wire_alerts() {
         });
     sessions_->alert_dispatcher().on<lt::file_error_alert>(
         [this](const lt::file_error_alert& a) {
-            tell_written(a.handle, &WrittenPieces::on_file_error);
+            look_for_lost_pieces(a.handle);
             forget_finished_files(a.handle);
             // The files whose priority did change, when that failed.
             look_at_files_in_place(a.handle);
@@ -549,6 +549,11 @@ void SeekServeEngine::try_again_after_error(const lt::torrent_handle& handle, co
         st = handle.status();
     } catch (const std::exception&) {
         return;  // Removed meanwhile: the resume answers for it.
+    }
+    // A full disk is no error for libtorrent: it stops downloading, and tries
+    // again by itself only what its queue manages, much later.
+    if (st.flags & lt::torrent_flags::upload_mode) {
+        handle.unset_flags(lt::torrent_flags::upload_mode);
     }
     if (!st.errc) return;
     logger::warn("Engine: torrent {} in error ({}), checked again", id, st.errc.message());
@@ -1912,6 +1917,27 @@ void SeekServeEngine::tell_written(const lt::torrent_handle& handle, void (Writt
     std::lock_guard lock(written_mu_);
     auto it = written_.find(handle);
     if (it != written_.end()) ((*it->second).*what)();
+}
+
+void SeekServeEngine::look_for_lost_pieces(const lt::torrent_handle& handle) {
+    lt::torrent_status st;
+    try {
+        st = handle.status(lt::torrent_handle::query_pieces);
+    } catch (const std::exception& e) {
+        logger::debug("Engine: no pieces of a torrent that went: {}", e.what());
+        return;
+    }
+    std::vector<bool> had;
+    for (const bool there : st.pieces) had.push_back(there);
+    if (!written_of(handle)->on_file_error(had)) return;
+    // A download under way asks for the piece again. One that had ended goes on
+    // as if it had it, until its files are checked. In error it waits for who
+    // starts it again (try_again_after_error).
+    const bool ended = st.state == lt::torrent_status::finished ||
+                       st.state == lt::torrent_status::seeding;
+    if (!ended || st.errc) return;
+    logger::warn("Engine: a piece of a finished torrent could not be written, checked again");
+    handle.force_recheck();
 }
 
 void SeekServeEngine::look_at_files_in_place(const lt::torrent_handle& handle) {

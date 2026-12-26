@@ -160,10 +160,11 @@ endif()
 # libtorrent's storage with calls to the test in it. An executable of its own,
 # the others keep libtorrent's.
 seekserve_hooked_source(extern/libtorrent/src/mmap_storage.cpp
-    "#ifdef TORRENT_SIMULATE_SLOW_WRITE" "seekserve_test_before_write(static_cast<int>(piece))"
+    "#ifdef TORRENT_SIMULATE_SLOW_WRITE"
+    "if (!seekserve_test_before_write(static_cast<int>(piece), error)) return -1"
     "// extend our file priorities in case it's truncated" "seekserve_test_before_priorities()")
 seekserve_hooked_source(extern/libtorrent/src/mmap_disk_io.cpp
-    "m_completed_jobs.append(m_ios, std::move(jobs))" "if (ret) seekserve_test_before_answer()")
+    "m_completed_jobs.append(m_ios, std::move(jobs))" "seekserve_test_before_answer(ret > 0)")
 
 add_executable(seekserve-disk-tests
     integration/test_written_pieces.cpp

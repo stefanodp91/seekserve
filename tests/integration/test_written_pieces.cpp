@@ -39,11 +39,17 @@
 #include "http_range_client.hpp"
 #include "loopback_socks5.hpp"
 
-void seekserve_test_before_write(int piece) { seekserve::test::HeldWrite::before(piece); }
+bool seekserve_test_before_write(int piece, libtorrent::storage_error& error) {
+    seekserve::test::HeldWrite::before(piece);
+    return !seekserve::test::FailedWrite::now(piece, error);
+}
 void seekserve_test_before_priorities() {
     seekserve::test::HeldWrite::before(seekserve::test::HeldWrite::kPriorities);
 }
-void seekserve_test_before_answer() { seekserve::test::LateAnswers::before(); }
+void seekserve_test_before_answer(bool held_others_back) {
+    seekserve::test::FailedWrite::before_answer();
+    if (held_others_back) seekserve::test::LateAnswers::before();
+}
 
 namespace seekserve {
 namespace {
@@ -51,6 +57,7 @@ namespace {
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 using namespace std::chrono_literals;
+using test::FailedWrite;
 using test::HeldWrite;
 using test::http_get_body;
 using test::LateAnswers;
@@ -191,15 +198,19 @@ protected:
                              "bytes=" + std::to_string(from) + "-" + std::to_string(from + kPiece - 1));
     }
 
-    // The pieces of the film the resume data in the database say are there:
-    // some of the other file may come before the files are chosen.
-    std::set<int> saved() {
+    // The pieces the resume data in the database say are there.
+    lt::typed_bitfield<lt::piece_index_t> saved_row() {
         lt::error_code ec;
-        const auto saved =
-            lt::read_resume_data(OfflineCacheManager(cache_).load_resume_data(id_), ec);
+        return lt::read_resume_data(OfflineCacheManager(cache_).load_resume_data(id_), ec)
+            .have_pieces;
+    }
+    // Those of the film: some of the other file may come before the files are
+    // chosen.
+    std::set<int> saved() {
+        const auto row = saved_row();
         std::set<int> pieces;
-        for (int p = 0; !ec && p < std::min(kFilePieces, saved.have_pieces.size()); ++p) {
-            if (saved.have_pieces[lt::piece_index_t{p}]) pieces.insert(p);
+        for (int p = 0; p < std::min(kFilePieces, row.size()); ++p) {
+            if (row[lt::piece_index_t{p}]) pieces.insert(p);
         }
         return pieces;
     }
@@ -571,6 +582,96 @@ TEST_F(WrittenPiecesLongFilmTest, ACheckAskedTwiceForgetsNothing) {
     std::this_thread::sleep_for(200ms);
     for (int p = 0; p < kPieces; p += 8) ASSERT_EQ(read(p), right(p)) << p;
     EXPECT_EQ(status().value("piece_reads", -1), 0) << engine_->get_status_json(id_);
+}
+
+class WrittenPiecesFailedTest : public WrittenPiecesTest {
+protected:
+    void configure(SeekServeEngine::Config& config) const override {
+        // The seeder comes back soon to a torrent that lacks a piece again.
+        config.session.min_reconnect_time = 1s;
+    }
+
+    std::string on_disk(int piece, FileIndex file = 0) {
+        std::string bytes(static_cast<std::size_t>(kPiece), '\0');
+        std::ifstream in(dir_ / "engine" / kFolder / (file == 0 ? kFilm : kOther), std::ios::binary);
+        in.seekg(static_cast<std::streamoff>(piece) * kPiece);
+        in.read(bytes.data(), kPiece);
+        return bytes;
+    }
+
+    // Every piece verified, and the write of the held one failed after that.
+    void fail_the_last_write(boost::system::errc::errc_t why) {
+        HeldWrite write(kHeldPiece);
+        FailedWrite failure(kHeldPiece, why);
+        download_with_a_held_write(write, /*behind=*/1);
+        write.let_go();
+        ASSERT_TRUE(wait_for([&] { return failure.done(); }));
+    }
+};
+
+// Full for a while, then with room again: the pieces that were written are
+// there, and once the torrent is whole its resume data are saved.
+TEST_F(WrittenPiecesFailedTest, AfterAFullDiskTheWholeTorrentIsSaved) {
+    HeldWrite write(std::set<int>{kHeldPiece, kHeldPiece + 1});
+    FailedWrite full(kHeldPiece, boost::system::errc::no_space_on_device);
+    add_and_choose(/*behind=*/1, 4 * kPiece);
+    ASSERT_TRUE(wait_for([&] { return write.reached_pieces().size() == 2; }))
+        << engine_->get_status_json(id_);
+    std::this_thread::sleep_for(200ms);  // their hashes
+    write.let_go({kHeldPiece});
+    ASSERT_TRUE(wait_for([&] { return full.done(); }));
+    std::this_thread::sleep_for(200ms);  // its error, with the other still waiting
+    ASSERT_FALSE(verified());
+    write.let_go();
+    proxy_.limit_download(0);
+    ASSERT_TRUE(engine_->resume_torrent(id_));
+
+    ASSERT_TRUE(wait_for([&] { return verified(); })) << engine_->get_status_json(id_);
+    EXPECT_TRUE(wait_for([&] { return saved_row().all_set(); }, 5s)) << saved_row().count();
+    expect_read_from_the_file(0, {0, kHeldPiece, kFilePieces - 1});
+}
+
+// libtorrent goes on as if it had the piece: whoever reads it gets it right.
+TEST_F(WrittenPiecesFailedTest, APieceLostAtTheEndToAFullDiskComesAgain) {
+    fail_the_last_write(boost::system::errc::no_space_on_device);
+    EXPECT_FALSE(saved().count(kHeldPiece));
+
+    std::this_thread::sleep_for(500ms);
+    ASSERT_TRUE(engine_->resume_torrent(id_));  // room again
+    EXPECT_TRUE(wait_for([&] { return on_disk(kHeldPiece) == right(kHeldPiece); }))
+        << engine_->get_status_json(id_);
+    EXPECT_TRUE(wait_for([&] { return saved_pieces() == kFilePieces; }, 5s)) << saved_pieces();
+    EXPECT_EQ(read(kHeldPiece), right(kHeldPiece));
+}
+
+// Any other error stops the torrent until it is started again, which checks it.
+TEST_F(WrittenPiecesFailedTest, APieceLostAtTheEndToABrokenDiskIsNotSavedAsThere) {
+    fail_the_last_write(boost::system::errc::io_error);
+    ASSERT_TRUE(engine_->pause_torrent(id_));
+    std::this_thread::sleep_for(1500ms);  // over a tick of the engine
+    EXPECT_FALSE(saved().count(kHeldPiece));
+
+    ASSERT_TRUE(engine_->resume_torrent(id_));
+    EXPECT_TRUE(wait_for([&] { return saved_pieces() == kFilePieces; })) << saved_pieces();
+    EXPECT_EQ(on_disk(kHeldPiece), right(kHeldPiece));
+}
+
+// Two writes end together on two threads, and a flush waits for both: the one
+// that failed is told before it.
+TEST_F(WrittenPiecesFailedTest, AFailedWriteIsToldBeforeTheFlushThatWaitedForIt) {
+    HeldWrite write(std::set<int>{kHeldPiece, kHeldPiece + 1});
+    FailedWrite failure(kHeldPiece, boost::system::errc::io_error, /*late=*/600ms);
+    add_and_choose(/*behind=*/1);
+    ASSERT_TRUE(wait_for([&] { return write.reached_pieces().size() == 2 && verified(); }))
+        << engine_->get_status_json(id_);
+    write.let_go({kHeldPiece});
+    std::this_thread::sleep_for(100ms);
+    write.let_go();
+    const auto until = std::chrono::steady_clock::now() + 1500ms;
+    while (std::chrono::steady_clock::now() < until) {
+        ASSERT_FALSE(saved().count(kHeldPiece));
+        std::this_thread::sleep_for(10ms);
+    }
 }
 
 }  // namespace

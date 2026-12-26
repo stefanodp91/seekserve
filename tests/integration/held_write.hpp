@@ -13,6 +13,10 @@
 #include <thread>
 #include <utility>
 
+#include <boost/system/errc.hpp>
+#include <libtorrent/error_code.hpp>
+#include <libtorrent/operations.hpp>
+
 namespace seekserve::test {
 
 // Holds the writes of some pieces.
@@ -69,6 +73,53 @@ private:
     static Gate& gate() {
         static Gate g;
         return g;
+    }
+};
+
+// While it lives, the next write of a piece fails, once: the disk is full, or
+// broken. Told `late`: other jobs may end first.
+class FailedWrite {
+public:
+    FailedWrite(int piece, boost::system::errc::errc_t why,
+                std::chrono::milliseconds late = std::chrono::milliseconds(0)) {
+        next().why = why;
+        next().late = late;
+        next().piece = piece;
+    }
+    ~FailedWrite() { next().piece = kNone; }
+    FailedWrite(const FailedWrite&) = delete;
+    FailedWrite& operator=(const FailedWrite&) = delete;
+
+    bool done() const { return next().piece == kNone; }
+
+    // The write of `piece` fails, with its error in `error`.
+    static bool now(int piece, libtorrent::storage_error& error) {
+        failed_here() = next().piece.compare_exchange_strong(piece, kNone);
+        if (!failed_here()) return false;
+        error.ec = make_error_code(next().why.load());
+        error.operation = libtorrent::operation_t::file_write;
+        return true;
+    }
+    // Before the end of a job is told, on the thread that did it.
+    static void before_answer() {
+        if (std::exchange(failed_here(), false)) std::this_thread::sleep_for(next().late.load());
+    }
+
+private:
+    // The last write of this thread failed.
+    static bool& failed_here() {
+        thread_local bool failed = false;
+        return failed;
+    }
+    static constexpr int kNone = -2;
+    struct Next {
+        std::atomic<int> piece{kNone};
+        std::atomic<boost::system::errc::errc_t> why{boost::system::errc::success};
+        std::atomic<std::chrono::milliseconds> late{std::chrono::milliseconds(0)};
+    };
+    static Next& next() {
+        static Next n;
+        return n;
     }
 };
 

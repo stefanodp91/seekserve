@@ -1,0 +1,36 @@
+seekserve's patch to libtorrent (app #582), applied by the top CMakeLists.txt
+before libtorrent is built, on top of the submodule's commit and of those before.
+
+A piece counts for its files once its hash passes, before its blocks are
+written. When one of them could not be written the picker takes the piece back
+(piece_picker::write_failed) and the files kept its bytes: come again, it was
+counted twice. A file was then whole one piece too early, with file_completed
+for one not written, and an assertion failed in a debug build.
+
+The files are counted again from the picker, and one that waited for its last
+write (0015) waits for its last piece instead.
+
+diff --git a/src/torrent.cpp b/src/torrent.cpp
+index aa73790..84b1b21 100644
+--- a/src/torrent.cpp
++++ b/src/torrent.cpp
+@@ -1274,6 +1274,19 @@ bool is_i2p_torrent(add_torrent_params const& p)
+ 			// ever downloaded for it.
+ 			m_picker->restore_piece(piece);
+ 			mark_queued_blocks_downloading(piece, {});
++
++			// seekserve: a piece that had passed its hash was counted in its
++			// files, and would be a second time once it comes again.
++			auto const& files = m_torrent_file->layout();
++			m_file_progress.clear();
++			m_file_progress.init(picker(), files);
++			auto& pending = m_pending_file_alerts;
++			pending.erase(std::remove_if(pending.begin(), pending.end()
++				, [&](std::pair<file_index_t, piece_index_t> const& item)
++				{
++					return files.piece_index_at_file(item.first) <= piece
++						&& piece <= files.last_piece_index_at_file(item.first);
++				}), pending.end());
+ 		}
+ 
+ 		update_gauge();

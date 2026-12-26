@@ -46,14 +46,33 @@ TEST_F(WrittenPiecesTest, APieceVerifiedAgainWaitsForTheNextFlush) {
     EXPECT_TRUE(pieces.has(0, kFile));
 }
 
-TEST_F(WrittenPiecesTest, AfterAFileErrorNoFlushTellsOfThePiecesBeforeIt) {
+TEST_F(WrittenPiecesTest, AfterAFileErrorTheFlushTellsOfThePiecesStillThere) {
     pieces.on_verified(0);
     pieces.on_flushed();
     pieces.on_verified(1);
-    pieces.on_file_error();
+    pieces.on_verified(2);
+    EXPECT_TRUE(pieces.on_file_error({true, false, true}));
     pieces.on_flushed();
     EXPECT_TRUE(pieces.has(0, kFile));
     EXPECT_FALSE(pieces.has(1, kFile));
+    EXPECT_TRUE(pieces.has(2, kFile));
+}
+
+// A read, or a piece whose hash had not passed yet.
+TEST_F(WrittenPiecesTest, AFileErrorMayCostNoPieceKnownHere) {
+    pieces.on_verified(0);
+    EXPECT_FALSE(pieces.on_file_error({true, false}));
+    EXPECT_TRUE(pieces.any_waits());
+    EXPECT_TRUE(pieces.on_file_error({})) << "a torrent that has nothing any more";
+}
+
+TEST_F(WrittenPiecesTest, ALostPieceIsThereOnceItCameAgain) {
+    pieces.on_verified(0);
+    pieces.on_file_error({false});
+    pieces.on_verified(0);
+    pieces.on_flushed();
+    EXPECT_TRUE(pieces.has(0, kFile));
+    EXPECT_FALSE(pieces.any_in_doubt());
 }
 
 TEST_F(WrittenPiecesTest, FilesCheckedAgainStartFromNothing) {
@@ -73,7 +92,7 @@ TEST_F(WrittenPiecesTest, APieceWaitsFromItsHashToTheFlushOrTheError) {
     pieces.on_flushed();
     EXPECT_FALSE(pieces.any_waits());
     pieces.on_verified(4);
-    pieces.on_file_error();
+    pieces.on_file_error({false, false, false, true, false});
     EXPECT_FALSE(pieces.any_waits()) << "no flush will tell of it";
 }
 
@@ -106,9 +125,9 @@ TEST_F(WrittenPiecesTest, APieceIsInDoubtUntilAFlushOrACheckTellsOfIt) {
     pieces.on_flushed();
     EXPECT_FALSE(pieces.any_in_doubt());
     pieces.on_verified(4);
-    pieces.on_file_error();
+    pieces.on_file_error({false, false, false, true, false});
     pieces.on_flushed();
-    EXPECT_TRUE(pieces.any_in_doubt()) << "maybe never written";
+    EXPECT_TRUE(pieces.any_in_doubt()) << "never written";
     pieces.forget();
     EXPECT_FALSE(pieces.any_in_doubt());
 }

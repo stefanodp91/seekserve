@@ -3,12 +3,14 @@
 // What the copies of sources in the tests call (tests/CMakeLists.txt); defined
 // with the tests that use them.
 
-// Before a block of `piece` is written.
-void seekserve_test_before_write(int piece);
+#include <libtorrent/error_code.hpp>
+
+// Before a block of `piece` is written. False: it is not, for the error given.
+bool seekserve_test_before_write(int piece, libtorrent::storage_error& error);
 // Before a file goes from the part file to its own.
 void seekserve_test_before_priorities();
-// Before the end of a job that held others back is told.
-void seekserve_test_before_answer();
+// Before the end of a job is told, on the thread that did it.
+void seekserve_test_before_answer(bool held_others_back);
 
 // seekserve-integration-tests: a torrent added is in the session, and the engine
 // has not written its row yet.

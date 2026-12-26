@@ -350,6 +350,8 @@ private:
     std::shared_ptr<WrittenPieces> written_of(const lt::torrent_handle& handle);
     // What the torrent's pieces answer; false for one with no such pieces.
     bool ask_written(const lt::torrent_handle& handle, bool (WrittenPieces::*what)() const);
+    // After a file error: the pieces that were verified and not written.
+    void look_for_lost_pieces(const lt::torrent_handle& handle);
     // Which files libtorrent writes to, and no longer to the part file. Asked
     // when an alert says they changed: before it the answer may be an old one.
     void look_at_files_in_place(const lt::torrent_handle& handle);

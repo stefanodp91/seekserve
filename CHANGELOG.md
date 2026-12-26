@@ -9,7 +9,7 @@
 - A file chosen again for a reader counts as used: with `max_storage_bytes` a whole film being watched again was the first
   to leave the index, as nothing of its progress changes.
 - The slim library lets through the six alerts of libtorrent that say what is written.
-- `patches/libtorrent/0017`, once 0004 here, comes after those of 0.6.0.
+- `patches/libtorrent/0017`, once 0004 here, and the new 0018 come after those of 0.6.0.
 - The player is the one of 0.6.0. What `dev` had and it does not have yet: `SsVideoPlayer.controlsBuilder`,
   `SsPlayerControls`, `SsHold.tag`, `subtitleFileNames` (app #553, #575) and the fixes of the jump and of the menus
   (app #571, #576). An app that uses them stays on `30ac539`.
@@ -39,6 +39,19 @@
   being written when it began: not for those that come after, and a slow write costs its own piece alone. Of a whole
   torrent libtorrent does not say which piece is missing: it keeps what was saved before.
 - New tests, `seekserve-disk-tests`, with writes held back in libtorrent's own storage.
+
+### Fixed — After a full or a broken disk (app #582, #585)
+
+- One failed write put every piece still being written in doubt for good, and once the torrent was whole its resume data
+  were never saved again. The engine now asks libtorrent which pieces it lost, and only those have to come again.
+- A piece lost when the torrent had already ended was never asked for again: libtorrent went on as if it had it, and a
+  stream got wrong bytes. The torrent is checked and the piece downloaded again.
+- `resume_torrent` and `start_torrent` leave the upload mode libtorrent enters when the disk is full. It left it by
+  itself after ten minutes, and only for a torrent of the download queue.
+- `patches/libtorrent/0017` also tells a failed write before the flush that waited for it, when the two end on two
+  threads.
+- `patches/libtorrent/0018`: a piece lost to a failed write was counted twice in its file once it came again, and the
+  file could be told complete with a piece missing.
 
 ### Fixed — What is saved before the files are looked at keeps the pieces (app #578)
 

@@ -6,17 +6,43 @@ disk threads, and only then puts the fence in the queue of the completed ones.
 A thread that ends one of them in between has it told first. seekserve knows
 that a piece is in its file from the order of two alerts, piece_finished before
 cache_flushed (WrittenPieces): the hash of a piece that waited for the release
-of the files, told before it, made a piece not written yet pass for written. A
-write that failed could be told after the flush that waited for it, too.
+of the files, told before it, made a piece not written yet pass for written.
 
-The completed jobs go in the queue first. They are done with: nothing after
-that looks at them.
+The other way round, the last two writes a fence waits for may end on two
+threads. The first has ended for the storage and is not in the queue yet when
+the second lets the fence go, and a third job tells its end: a write that
+failed was told after the flush that waited for it.
+
+The completed jobs go in the queue first, and a mutex keeps their end for the
+storage and their place in the queue together. They are done with: nothing
+after that looks at them.
 
 diff --git a/src/mmap_disk_io.cpp b/src/mmap_disk_io.cpp
-index 81087c8..cfb9b21 100644
+index 81087c8..ab59fd8 100644
 --- a/src/mmap_disk_io.cpp
 +++ b/src/mmap_disk_io.cpp
-@@ -1518,6 +1518,11 @@ TORRENT_EXPORT std::unique_ptr<disk_interface> mmap_disk_io_constructor(
+@@ -219,6 +219,10 @@ private:
+ 
+ 	aux::disk_completed_queue m_completed_jobs;
+ 
++	// seekserve: held from the end of a job for its storage until it is in
++	// m_completed_jobs, so that they are told in the order they ended.
++	std::mutex m_ended_jobs_mutex;
++
+ 	aux::storage_array<aux::mmap_storage> m_torrents;
+ 
+ 	// declared after the file pool and the storages it ticks, so it's
+@@ -1489,6 +1493,9 @@ TORRENT_EXPORT std::unique_ptr<disk_interface> mmap_disk_io_constructor(
+ 	{
+ 		jobqueue_t new_jobs;
+ 		int ret = 0;
++		// seekserve: once the last job a fence waits for has ended, another
++		// thread may do the fence: not told before the others that it waited for.
++		std::unique_lock<std::mutex> ended(m_ended_jobs_mutex);
+ 		for (auto i = jobs.iterate(); i.get(); i.next())
+ 		{
+ 			auto* j = static_cast<aux::mmap_disk_job*>(i.get());
+@@ -1518,6 +1525,12 @@ TORRENT_EXPORT std::unique_ptr<disk_interface> mmap_disk_io_constructor(
  		m_stats_counters.inc_stats_counter(counters::blocked_disk_jobs, -ret);
  		TORRENT_ASSERT(int(m_stats_counters[counters::blocked_disk_jobs]) >= 0);
  
@@ -24,11 +50,12 @@ index 81087c8..cfb9b21 100644
 +		// could end one of those first, and its answer would come before: the hash
 +		// of a piece before the release of the files that it waited for.
 +		m_completed_jobs.append(m_ios, std::move(jobs));
++		ended.unlock();
 +
  		jobqueue_t execute_now;
  		// new_jobs holds jobs that were unblocked by a completing fence job.
  		// Fence jobs only complete on the disk job loop (or via immediate
-@@ -1574,8 +1579,6 @@ TORRENT_EXPORT std::unique_ptr<disk_interface> mmap_disk_io_constructor(
+@@ -1574,8 +1587,6 @@ TORRENT_EXPORT std::unique_ptr<disk_interface> mmap_disk_io_constructor(
  			}
  		}
  
