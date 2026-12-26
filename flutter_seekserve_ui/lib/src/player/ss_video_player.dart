@@ -179,6 +179,10 @@ class SsVideoPlayer extends StatefulWidget {
   /// [showStreamUrl] and [subtitleScale] are then the app's own business.
   final SsPlayerControlsBuilder? controlsBuilder;
 
+  /// Makes the video of each player, for a test without mpv.
+  @visibleForTesting
+  final VideoController Function()? createVideo;
+
   const SsVideoPlayer({
     super.key,
     required this.streamUrl,
@@ -218,6 +222,7 @@ class SsVideoPlayer extends StatefulWidget {
     this.diagnostics,
     this.unstickAfter,
     this.controlsBuilder,
+    @visibleForTesting this.createVideo,
   });
 
   @override
@@ -268,8 +273,8 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
   SsPlayerTimeline? _timeline;
   SsReopenQueue? _reopens;
 
-  /// What a stream opened again keeps of the player before it.
-  final _reopenKeeps = SsReopenMemory<({AudioTrack audio, SubtitleTrack subtitle, bool play})>();
+  /// What the current [_player] keeps when it opens the stream again.
+  SsReopenMemory _reopenKeeps = SsReopenMemory();
 
   @override
   void initState() {
@@ -339,6 +344,8 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
   }
 
   VideoController _createVideo() {
+    final create = widget.createVideo;
+    if (create != null) return create();
     final diagnostics = widget.diagnostics;
     final player = diagnostics == null
         ? Player()
@@ -498,6 +505,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     unawaited(_tracks?.cancel());
     _tracks = null;
     _putBack = null;
+    _reopenKeeps = SsReopenMemory();
     _subtitleHost?.dispose();
     _subtitleHost = null;
     _reopens?.dispose();
@@ -548,7 +556,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
       return;
     }
     _start?.recovered();
-    // During another reopen the player is stopped: what that one took.
+    // The player says nothing of them until the last reopen has loaded.
     final (:audio, :subtitle, :play) = _reopenKeeps.take((
       audio: player.state.track.audio,
       subtitle: player.state.track.subtitle,
@@ -630,8 +638,8 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     SubtitleTrack subtitle,
     bool Function() current,
   ) async {
-    final keepAudio = audio.id != 'auto';
-    final keepSubtitle = subtitle.id != 'auto';
+    final keepAudio = !ssIsAutomaticTrack(audio.id);
+    final keepSubtitle = !ssIsAutomaticTrack(subtitle.id);
     if (!keepAudio && !keepSubtitle) return;
     if (keepSubtitle && (subtitle.id == 'no' || subtitle.uri)) {
       await player.setSubtitleTrack(subtitle);
@@ -655,7 +663,9 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
           tracks.audio.firstWhere((a) => a.id == audio.id),
         );
       }
-      if (embeddedSubtitle && current()) {
+      // Turned off, or another one, while the file loaded: that stays.
+      final untouched = ssIsAutomaticTrack(player.state.track.subtitle.id);
+      if (embeddedSubtitle && current() && untouched) {
         await player.setSubtitleTrack(
           tracks.subtitle.firstWhere((s) => s.id == subtitle.id),
         );

@@ -39,6 +39,7 @@ add_executable(seekserve-unit-tests
     unit/test_measured_settings.cpp
     unit/test_libtorrent_piece_picker.cpp
     unit/test_engine_config.cpp
+    unit/test_files_downloading.cpp
     ${CMAKE_SOURCE_DIR}/seekserve-capi/src/engine_config.cpp
 )
 

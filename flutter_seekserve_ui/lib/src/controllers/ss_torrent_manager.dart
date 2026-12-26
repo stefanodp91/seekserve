@@ -250,8 +250,7 @@ class SsTorrentManager extends ChangeNotifier {
           } catch (_) {}
         }
         notifyListeners();
-      case FileCompleted(:final torrentId, :final fileIndex):
-        debugPrint('File completed: $torrentId file $fileIndex');
+      case FileCompleted():
         notifyListeners();
       case TorrentPaused():
       case TorrentResumed():

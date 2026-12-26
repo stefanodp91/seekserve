@@ -2,6 +2,7 @@
 #include "seekserve/resume_data.hpp"
 #include "seekserve/auth_utils.hpp"
 #include "seekserve/file_source.hpp"
+#include "files_downloading.hpp"
 #include "read_numbers.hpp"
 #include "seekserve/tracker_list.hpp"
 #include "seekserve/tracker_turn.hpp"
@@ -1808,8 +1809,8 @@ void SeekServeEngine::index_wanted_again(const TorrentId& id, const lt::torrent_
 void SeekServeEngine::enforce_quota(const TorrentId& id, FileIndex finished) {
     if (!cache_->has_quota()) return;
     auto in_use = files_being_read();
-    // A share is being opened, and that can take long: the next file to end
-    // brings the index within the quota.
+    // The shares are being opened, closed or changed, and that can take long:
+    // the next file to end brings the index within the quota.
     if (!in_use) return;
 
     in_use->insert({id, finished});
@@ -1818,18 +1819,10 @@ void SeekServeEngine::enforce_quota(const TorrentId& id, FileIndex finished) {
     // a torrent restored has no choice in the catalog. A choice stays after its
     // file is whole, or a film watched last week would never leave.
     for (const auto& torrent : sessions_->list_torrents()) {
-        const auto handle = sessions_->get_handle(torrent);
-        if (!handle.is_valid()) continue;
         const auto files = catalog_.list_files(torrent);
         if (!files) continue;
-        const auto priorities = handle.get_file_priorities();
-        const auto there = handle.file_progress(lt::torrent_handle::piece_granularity);
-        for (const auto& file : files.value()) {
-            const auto i = static_cast<std::size_t>(file.index);
-            if (i < priorities.size() && i < there.size() &&
-                priorities[i] != lt::dont_download && there[i] < file.size) {
-                in_use->insert({torrent, file.index});
-            }
+        for (FileIndex fi : files_downloading(sessions_->get_handle(torrent), files.value())) {
+            in_use->insert({torrent, fi});
         }
     }
     cache_->enforce_quota(*in_use);

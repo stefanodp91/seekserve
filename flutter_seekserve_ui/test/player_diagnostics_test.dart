@@ -51,11 +51,40 @@ void main() {
       );
     });
 
+    test('which torrent it is and its token stay out, also without the host (app #602)', () {
+      final code = 'aB' * 20;
+      expect(
+        ssRedactPlayerLog('request: GET /stream/$code/0?token=secret HTTP/1.1'),
+        'request: GET <url> HTTP/1.1',
+      );
+      expect(ssRedactPlayerLog('no reader for $code, nor for ${'0' * 64}'), 'no reader for <id>, nor for <id>');
+    });
+
+    test('the name the film gives itself stays out', () {
+      expect(ssRedactPlayerLog(' Title: A Film (2020)'), ' Title: <text>');
+      expect(ssRedactPlayerLog('  title           : A Film (2020)'), '  title           : <text>');
+      expect(
+        ssRedactPlayerLog("Set property: force-media-title=\"A Film\" -> 1"),
+        'Set property: force-media-title=<text>',
+      );
+      expect(
+        ssRedactPlayerLog(" (+) Video --vid=1 (*) 'A Film's end' (h264 1920x1080 23.976fps)"),
+        ' (+) Video --vid=1 (*) <text> (h264 1920x1080 23.976fps)',
+      );
+    });
+
     test('the rest stays as it is', () {
       expect(
         ssRedactPlayerLog('h264_mediacodec: queueInputBuffer failed: -22'),
         'h264_mediacodec: queueInputBuffer failed: -22',
       );
+      for (final line in const [
+        "Selected decoder: h264 - 'H.264 / AVC'",
+        'colour 0123456789abcdef0123456789abcdef',
+        'Subtitle track 2 is on',
+      ]) {
+        expect(ssRedactPlayerLog(line), line);
+      }
     });
   });
 

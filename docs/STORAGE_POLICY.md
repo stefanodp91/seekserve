@@ -81,7 +81,7 @@ When `max_storage_bytes > 0`, the cache enforces a storage quota:
    - Select LRU entry with something downloaded (`ORDER BY last_access ASC`), leaving out the file just finished, those
      its torrent wants (the subtitles come with the video), those any torrent still downloads (by libtorrent's priorities
      and bytes, so after a restart too) and those a client is connected to, on the stream server or through a share: the
-     quota can stay exceeded while they are in use. While a share is being opened nothing is taken away
+     quota can stay exceeded while they are in use. While a share is being opened, closed or changed nothing is taken away
    - Delete entry from the SQLite database
 3. Called by the engine after each `on_file_completed()`
 

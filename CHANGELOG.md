@@ -17,6 +17,8 @@
 
 - The code of a torrent (its info hash) is `<id>` in every line, whatever its level: with it anybody can look the title
   up. With more torrents than one, a line no longer tells which it speaks of: ask the engine for their status.
+- The player's messages too (`ssRedactPlayerLog`): a request that names the stream without its host is `<url>`, a code
+  `<id>`, the name a film gives itself or its tracks `<text>`.
 
 ### Added — An app can draw the player's controls (app #553, #575)
 
@@ -32,6 +34,10 @@
   the stream opens again there after `unstickAfter`. The film that stands says it loads, though media_kit does not.
 - The menus tick the track mpv uses, also before anybody chooses; a subtitle file mpv has read is there once.
 - `initialSubtitle` waits for a file that `torrentFiles` lists only later.
+- Two jumps close to each other kept the default audio and subtitles in place of those chosen, when the second came
+  before the file had listed its tracks: a player on an automatic track says nothing of what was chosen
+  (`SsReopenMemory`). A subtitle turned off while the stream opens again stays off.
+- With another `streamUrl` the controls say nothing of the film before while the new one opens, or does not answer.
 
 ### Fixed — No engine without the proxy it was asked for (app #596)
 
@@ -53,6 +59,8 @@
   those any torrent still downloads, or those a client is connected to, through a share too; a whole file of another
   torrent goes like any other, even if it was the last one chosen there. A file it had taken comes back when it is wanted
   again or finished (app #598).
+- With `max_storage_bytes`, a torrent removed while another one's file ended took with it that file's `file_completed`
+  (app #598).
 - A torrent removed with its files leaves the index: added again, its files were `offline_ready` with nothing on the disk
   (app #598).
 - The control API closes a client that does not send its whole request, or stops taking in the answer, within

@@ -1,9 +1,16 @@
 /// The video player's messages for an app's debug log (app BUG-238, BUG-239,
-/// DEC-662): no address of a stream, of a file on the device or of a peer
-/// leaves the player, and at most so many lines are written.
+/// DEC-662): no address of a stream, of a file on the device or of a peer,
+/// no code of a torrent and no name of a film leaves the player, and at most
+/// so many lines are written.
 library;
 
 final _url = RegExp(r'\b[a-zA-Z][a-zA-Z0-9+.-]*://\S+');
+// A request names the stream without its host (app #602).
+final _stream = RegExp(r'/stream/\S+');
+final _torrent = RegExp(r'[0-9a-fA-F]{40,}');
+// The names a film gives itself and its tracks, as mpv lists them.
+final _title = RegExp(r'^(\s*|.*[\s-])(title\s*[:=]\s*)\S.*$', caseSensitive: false, multiLine: true);
+final _trackTitle = RegExp(r"(--[vas]id=\d+.*?)'.*'");
 // A path runs to the end of the line: a file's name may hold spaces, and
 // mpv does not say where it ends (app BUG-271, DEC-746).
 final _file = RegExp(r'(?<![\w/])/(?:data|storage|sdcard|mnt)/[^\n]*');
@@ -11,10 +18,15 @@ final _address = RegExp(r'\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b');
 
 /// [text] with every address in it replaced: a URL (the stream's carries a
 /// token) by `<url>`, a path on the device by `<file>` together with the rest
-/// of its line, a network address by `<address>`.
+/// of its line, a network address by `<address>`; the code of a torrent by
+/// `<id>`, and the name of a film or of its tracks by `<text>`.
 String ssRedactPlayerLog(String text) => text
     .replaceAll(_url, '<url>')
+    .replaceAll(_stream, '<url>')
     .replaceAll(_file, '<file>')
+    .replaceAll(_torrent, '<id>')
+    .replaceAllMapped(_title, (m) => '${m[1]}${m[2]}<text>')
+    .replaceAllMapped(_trackTitle, (m) => '${m[1]}<text>')
     .replaceAll(_address, '<address>');
 
 /// Writes at most [max] lines, then one that says the rest is left out, then

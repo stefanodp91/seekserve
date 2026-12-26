@@ -118,7 +118,16 @@ class SsPlayerControlsController implements SsPlayerControls {
   /// The stream is asked for again: no error, and no film until it answers.
   void opening() {
     error.value = null;
-    if (_player == null) phase.value = SsPlayerPhase.opening;
+    if (_player != null) return;
+    phase.value = SsPlayerPhase.opening;
+    // Nothing of the film before: it may be another one.
+    position.value = Duration.zero;
+    duration.value = null;
+    playing.value = false;
+    _stands = false;
+    _saidBuffering = buffering.value = false;
+    _tellMenus();
+    _tellWait();
   }
 
   /// An error of the film or, without one, of the stream that did not answer.

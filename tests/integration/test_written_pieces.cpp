@@ -656,8 +656,11 @@ TEST_F(WrittenPiecesSubtitlesQuotaTest, TheSubtitlesComeBackWithTheirVideo) {
     add_and_choose(/*behind=*/-1);
     ASSERT_TRUE(wait_for([&] { return whole() == std::set<FileIndex>{0, 1}; }));
     ASSERT_TRUE(engine_->set_wanted_files(id_, -1, -1));
-    OfflineCacheManager(cache_).enforce_quota();
-    ASSERT_TRUE(whole().empty());
+    // A second connection: refused while the engine's own is writing.
+    ASSERT_TRUE(wait_for([&] {
+        OfflineCacheManager(cache_).enforce_quota();
+        return whole().empty();
+    }));
     ASSERT_TRUE(engine_->select_file(id_, 0));
     EXPECT_TRUE(wait_for([&] { return whole() == std::set<FileIndex>{0, 1}; }, 3s));
 }
