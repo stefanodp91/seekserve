@@ -66,6 +66,8 @@ public:
     std::optional<FileIndex> selected_file(const TorrentId& id) const;
     // The file a player reads and the one behind it, -1 where there is none.
     WantedFiles wanted_files(const TorrentId& id) const;
+    // Every file that downloads for those two: the subtitles come along.
+    std::vector<FileIndex> files_to_download(const TorrentId& id) const;
     std::shared_ptr<const lt::torrent_info> torrent_info(const TorrentId& id) const;
     bool has_metadata(const TorrentId& id) const;
 

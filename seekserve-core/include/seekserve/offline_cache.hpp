@@ -41,8 +41,10 @@ public:
     std::vector<CacheEntry> list_cached() const;
     bool is_offline_ready(const TorrentId& id, FileIndex fi) const;
     // Takes the files left alone the longest out of the index until it is
-    // within max_storage_bytes; never those in `keep`, which are in use.
-    void enforce_quota(const std::set<std::pair<TorrentId, FileIndex>>& keep = {});
+    // within max_storage_bytes; never those in `keep`, nor those in
+    // `keep_until_whole` that still download.
+    using Files = std::set<std::pair<TorrentId, FileIndex>>;
+    void enforce_quota(const Files& keep = {}, const Files& keep_until_whole = {});
     // Whether enforce_quota() can take anything away.
     bool has_quota() const { return config_.max_storage_bytes > 0; }
 

@@ -16,9 +16,29 @@ using json = nlohmann::json;
 
 namespace {
 
-// What keeps the user private: the way out to the network, and who may ask
-// the servers. Throws when one of them is not of its type.
+// The object `text` holds, or nothing. The parser's own message is not for the
+// log: it quotes what it was reading, a token or a folder.
+std::optional<json> object_in(const char* text) {
+    auto j = json::parse(text, nullptr, /*allow_exceptions=*/false);
+    if (!j.is_object()) return std::nullopt;
+    return j;
+}
+
+// Any key of the proxy, a misspelt one too, without the one that says whether
+// it is wanted.
+bool proxy_half_said(const json& j) {
+    if (j.contains("proxy_enabled")) return false;
+    for (const auto& item : j.items()) {
+        if (item.key().rfind("proxy_", 0) == 0) return true;
+    }
+    return false;
+}
+
+// What keeps the user private: the way out to the network, with WebRTC that
+// goes around the proxy, and who may ask the servers. Throws when one of them
+// is not of its type.
 void read_privacy_keys(const json& j, SeekServeEngine::Config& config) {
+    if (proxy_half_said(j)) throw std::invalid_argument("proxy_enabled is missing");
     if (j.contains("proxy_enabled"))
         config.session.proxy.enabled = j["proxy_enabled"].get<bool>();
     if (j.contains("proxy_hostname"))
@@ -27,6 +47,8 @@ void read_privacy_keys(const json& j, SeekServeEngine::Config& config) {
         config.session.proxy.port = j["proxy_port"].get<int>();
     if (j.contains("auth_token"))
         config.auth_token = j["auth_token"].get<std::string>();
+    if (j.contains("enable_webtorrent"))
+        config.session.enable_webtorrent = j["enable_webtorrent"].get<bool>();
 }
 
 }  // namespace
@@ -38,21 +60,22 @@ std::optional<SeekServeEngine::Config> engine_config(const char* config_json) {
         return config;
     }
 
-    json j;
+    const auto parsed = object_in(config_json);
+    if (!parsed) {
+        logger::error("C API: no engine, its configuration is not a JSON object");
+        return std::nullopt;
+    }
+    const json& j = *parsed;
     try {
-        j = json::parse(config_json);
-        if (!j.is_object()) throw std::invalid_argument("not an object");
         read_privacy_keys(j, config);
     } catch (const std::exception& e) {
-        logger::error("C API: no engine, its proxy or token is not readable: {}", e.what());
+        logger::error("C API: no engine, a key it stays private with is wrong: {}", e.what());
         return std::nullopt;
     }
 
     try {
         if (j.contains("save_path"))
             config.session.save_path = j["save_path"].get<std::string>();
-        if (j.contains("enable_webtorrent"))
-            config.session.enable_webtorrent = j["enable_webtorrent"].get<bool>();
         if (j.contains("stream_port"))
             config.server.stream_port = j["stream_port"].get<std::uint16_t>();
         if (j.contains("control_port"))
@@ -154,6 +177,24 @@ std::optional<SeekServeEngine::Config> engine_config(const char* config_json) {
     }
 
     return config;
+}
+
+std::optional<ProxyConfig> proxy_config(const char* proxy_json) {
+    const auto j = object_in(proxy_json ? proxy_json : "");
+    if (!j || !j->contains("enabled")) {
+        logger::warn("C API: proxy unchanged, \"enabled\" is not said");
+        return std::nullopt;
+    }
+    ProxyConfig proxy;
+    try {
+        proxy.enabled = (*j)["enabled"].get<bool>();
+        if (j->contains("hostname")) proxy.hostname = (*j)["hostname"].get<std::string>();
+        if (j->contains("port")) proxy.port = (*j)["port"].get<int>();
+    } catch (const std::exception& e) {
+        logger::warn("C API: proxy unchanged: {}", e.what());
+        return std::nullopt;
+    }
+    return proxy;
 }
 
 }  // namespace seekserve

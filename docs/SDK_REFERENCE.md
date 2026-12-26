@@ -482,7 +482,7 @@ The playback function must copy the URL before returning if it will use it async
 | Choose files | `ss_list_files` returns `files`. `ss_select_file` starts a new reader. `ss_set_wanted_files` accepts a reader and one background file, using `-1` for an absent role. |
 | Prepare and play | `ss_fetch_ends_ahead` requests the next file’s head and tail when `startup_focus_bytes` is positive. `ss_get_stream_url` returns the selected file URL. |
 | Inspect | `ss_get_status` includes engine, queue, piece, cache and reader diagnostics when available. |
-| Network | `ss_set_proxy` accepts JSON keys `enabled`, `hostname` and `port`. `ss_set_upload_gear` accepts `SS_UPLOAD_GEAR_NORMAL`, `SS_UPLOAD_GEAR_REDUCED` or `SS_UPLOAD_GEAR_OFF`. |
+| Network | `ss_set_proxy` accepts JSON keys `enabled` (required), `hostname` and `port`. `ss_set_upload_gear` accepts `SS_UPLOAD_GEAR_NORMAL`, `SS_UPLOAD_GEAR_REDUCED` or `SS_UPLOAD_GEAR_OFF`. |
 
 ### Sharing with a second device
 

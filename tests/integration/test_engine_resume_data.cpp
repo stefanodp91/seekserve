@@ -797,8 +797,6 @@ TEST_F(EngineResumeDataTrackersTest, AnUnknownTorrentIsNotFound) {
     EXPECT_EQ(removed.error(), make_error_code(errc::torrent_not_found));
 }
 
-// A torrent added again from its resume data keeps the id it was stored
-// under, whatever its hashes say (a hybrid added by its v1 hash, app BUG-71).
 // The name of a .torrent says what the user watches: the log has the reason.
 TEST_F(EngineResumeDataTest, ATorrentFileThatDoesNotLoadIsNotNamedInTheLog) {
     SeekServeEngine engine(config_);
@@ -809,6 +807,28 @@ TEST_F(EngineResumeDataTest, ATorrentFileThatDoesNotLoadIsNotNamedInTheLog) {
     EXPECT_EQ(log.find("What I Watch"), std::string::npos) << log;
 }
 
+// The time a client of the control API has is the engine's read_timeout.
+TEST_F(EngineResumeDataTest, TheControlApiHasTheTimeoutOfTheEngine) {
+    config_.server.read_timeout = std::chrono::seconds(1);
+    SeekServeEngine engine(config_);
+    const auto port = engine.start_server(0);
+    ASSERT_TRUE(port);
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port.value());
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    const int silent = ::socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_EQ(::connect(silent, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)), 0);
+    timeval limit{5, 0};
+    ::setsockopt(silent, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+    char byte;
+    EXPECT_EQ(::recv(silent, &byte, 1, 0), 0) << "still open";
+    ::close(silent);
+}
+
+// A torrent added again from its resume data keeps the id it was stored
+// under, whatever its hashes say (a hybrid added by its v1 hash, app BUG-71).
 TEST_F(EngineResumeDataTest, ARestoredTorrentKeepsTheIdItHad) {
     auto torrent = make_torrent(dir_, "a.mkv", 7);
     lt::error_code ec;

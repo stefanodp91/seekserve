@@ -292,7 +292,7 @@ bool OfflineCacheManager::is_offline_ready(const TorrentId& id, FileIndex fi) co
     return ready;
 }
 
-void OfflineCacheManager::enforce_quota(const std::set<std::pair<TorrentId, FileIndex>>& keep) {
+void OfflineCacheManager::enforce_quota(const Files& keep, const Files& keep_until_whole) {
     std::lock_guard lock(mu_);
     if (!db_ || config_.max_storage_bytes <= 0) return;
 
@@ -314,7 +314,8 @@ void OfflineCacheManager::enforce_quota(const std::set<std::pair<TorrentId, File
 
     // Evict LRU entries until under quota
     const char* lru_sql = R"(
-        SELECT torrent_id, file_index, CAST(file_size * progress AS INTEGER) FROM cache_entries
+        SELECT torrent_id, file_index, CAST(file_size * progress AS INTEGER), offline_ready
+        FROM cache_entries
         WHERE progress > 0 ORDER BY last_access ASC;
     )";
 
@@ -325,7 +326,8 @@ void OfflineCacheManager::enforce_quota(const std::set<std::pair<TorrentId, File
         auto tid = std::string(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0)));
         auto fi = sqlite3_column_int(stmt, 1);
         auto size = sqlite3_column_int64(stmt, 2);
-        if (keep.count({tid, fi})) continue;
+        const bool whole = sqlite3_column_int(stmt, 3) != 0;
+        if (keep.count({tid, fi}) || (!whole && keep_until_whole.count({tid, fi}))) continue;
         to_delete.emplace_back(tid, fi);
         total -= size;
     }

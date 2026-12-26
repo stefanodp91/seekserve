@@ -455,24 +455,10 @@ ss_error_t ss_stop_server(SeekServeEngine* engine) {
 ss_error_t ss_set_proxy(SeekServeEngine* engine, const char* proxy_json) {
     if (!engine) return SS_ERR_INVALID_ARG;
 
-    seekserve::ProxyConfig proxy;
-    if (proxy_json && proxy_json[0] != '\0') {
-        try {
-            auto j = json::parse(proxy_json);
-            if (j.contains("enabled"))
-                proxy.enabled = j["enabled"].get<bool>();
-            if (j.contains("hostname"))
-                proxy.hostname = j["hostname"].get<std::string>();
-            if (j.contains("port"))
-                proxy.port = j["port"].get<int>();
-        } catch (const std::exception& e) {
-            logger::warn("C API: failed to parse proxy JSON: {}", e.what());
-            return SS_ERR_INVALID_ARG;
-        }
-    }
-
+    const auto proxy = seekserve::proxy_config(proxy_json);
+    if (!proxy) return SS_ERR_INVALID_ARG;
     return guarded("ss_set_proxy", [&]() -> ss_error_t {
-        engine->set_proxy(proxy);
+        engine->set_proxy(*proxy);
         return SS_OK;
     });
 }

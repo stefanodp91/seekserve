@@ -34,9 +34,10 @@ void ss_engine_destroy(SeekServeEngine* engine);
 All fields are optional. Unknown fields are ignored.
 
 `ss_engine_create` returns `NULL` when the text is not a JSON object, or when `proxy_enabled`,
-`proxy_hostname`, `proxy_port` or `auth_token` has the wrong type: an engine with the defaults in their
-place would reach the network without its proxy. Any other field of the wrong type keeps its default, as
-do those read after it, and costs neither the proxy nor the token.
+`proxy_hostname`, `proxy_port`, `auth_token` or `enable_webtorrent` has the wrong type, or when a `proxy_…`
+key is there without `proxy_enabled`: an engine with the defaults in their place would reach the network
+without its proxy. Any other field of the wrong type keeps its default, as
+do those read after it, and costs none of these five.
 
 The stream servers take three more keys, in seconds (app BUG-88): `read_timeout` (default
 30) for the whole request to arrive, to the control API too; `connection_timeout` (default 0 = no limit) for a write
@@ -217,7 +218,8 @@ ss_error_t ss_set_proxy(SeekServeEngine* engine, const char* proxy_json);
 ss_error_t ss_set_upload_gear(SeekServeEngine* engine, int gear);
 ```
 
-A JSON without `"enabled"` turns the proxy off. With port 0 every connection fails, which is how a
+Only `{"enabled": false}` turns the proxy off: a NULL or empty text, a JSON that is not an object or one without
+`"enabled"` is `SS_ERR_INVALID_ARG`, and the proxy stays as it is. With port 0 every connection fails, which is how a
 host keeps the engine closed until its proxy is ready. The upload gear is for a device that heats or
 slows down (app DEC-996): our own requests for pieces never wait; any other value is
 `SS_ERR_INVALID_ARG` and changes nothing.

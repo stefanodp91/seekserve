@@ -105,7 +105,7 @@ protected:
         film_ = content_of(film_size(), 1);
         other_ = content_of(other_size(), 2);
         write(kFilm, film_);
-        write(kOther, other_);
+        write(other_name_, other_);
         ti_ = torrent_of(kFolder);
 
         lt::settings_pack sp;
@@ -277,6 +277,7 @@ protected:
     fs::path dir_;
     std::string film_;
     std::string other_;
+    const char* other_name_ = kOther;
     std::shared_ptr<lt::torrent_info const> ti_;
     std::shared_ptr<lt::torrent_info const> second_;
     std::unique_ptr<lt::session> seeder_;
@@ -455,7 +456,7 @@ TEST_F(WrittenPiecesTest, TheEngineClosedRightAfterAChoiceOfFilesSavesTheLast) {
     EXPECT_NE(row.file_priorities[1], lt::dont_download);
 }
 
-// Room in the index for one of the two files.
+// Room in the index for one film and a half.
 class WrittenPiecesQuotaTest : public WrittenPiecesTest {
 protected:
     void configure(SeekServeEngine::Config& config) const override {
@@ -494,6 +495,75 @@ TEST_F(WrittenPiecesQuotaTest, AFileThatLeftTheIndexComesBackWhenItIsChosenAgain
 
     ASSERT_TRUE(engine_->select_file(id_, 0));
     EXPECT_TRUE(wait_for([&] { return whole().count(0) == 1; }, 3s));
+}
+
+// The last choice of a torrent stays when its film is over: whole, it leaves
+// its room to those of the others.
+TEST_F(WrittenPiecesQuotaTest, AWholeFilmMakesRoomForTheOneOfAnotherTorrent) {
+    write_second_torrent();
+    add_and_choose(/*behind=*/-1);
+    ASSERT_TRUE(wait_for([&] { return whole() == std::set<FileIndex>{0}; }));
+    const auto first = id_;
+    std::this_thread::sleep_for(1100ms);  // the index counts in seconds
+
+    id_ = add(*second_);
+    ASSERT_TRUE(engine_->select_file(id_, 0));
+    ASSERT_TRUE(wait_for([&] { return OfflineCacheManager(cache_).is_offline_ready(id_, 0); }))
+        << engine_->get_status_json(id_);
+    EXPECT_TRUE(wait_for([&] { return !OfflineCacheManager(cache_).is_offline_ready(first, 0); }, 3s));
+}
+
+// Gone while it was half there, by the quota of an engine before this one.
+TEST_F(WrittenPiecesQuotaTest, AFileThatLeftTheIndexComesBackWhenItIsFinished) {
+    add_and_choose(/*behind=*/-1, kPiece * 2);
+    ASSERT_TRUE(wait_for([&] {
+        const double there = status().value("progress", 0.0);
+        return there > 0.0 && there < 0.8;
+    }));
+    CacheConfig nothing = cache_;
+    nothing.max_storage_bytes = 1;
+    ASSERT_TRUE(wait_for([&] {
+        OfflineCacheManager(nothing).enforce_quota();
+        for (const auto& entry : OfflineCacheManager(cache_).list_cached()) {
+            if (entry.file_index == 0) return false;
+        }
+        return true;
+    }));
+    ASSERT_LT(status().value("progress", 1.0), 1.0);
+    proxy_.limit_download(0);
+    EXPECT_TRUE(wait_for([&] { return whole().count(0) == 1; }));
+}
+
+// Subtitles come with the video, wanted as much: two files of a torrent and
+// room for neither.
+class WrittenPiecesSubtitlesQuotaTest : public WrittenPiecesQuotaTest {
+protected:
+    void configure(SeekServeEngine::Config& config) const override {
+        WrittenPiecesQuotaTest::configure(config);
+        config.cache.max_storage_bytes = 1;
+    }
+    void SetUp() override {
+        other_name_ = "b.srt";
+        WrittenPiecesQuotaTest::SetUp();
+    }
+};
+
+TEST_F(WrittenPiecesSubtitlesQuotaTest, TheSubtitlesStayInTheIndexWithTheirVideo) {
+    {
+        HeldWrite film(kHeldPiece);
+        add_and_choose(/*behind=*/-1);
+        ASSERT_TRUE(wait_for([&] { return whole() == std::set<FileIndex>{1}; }));
+    }
+    // The film ends last, and has the index brought within the quota.
+    ASSERT_TRUE(wait_for([&] { return whole().count(0) == 1; }));
+    EXPECT_TRUE(wait_for([&] { return whole() == std::set<FileIndex>{0, 1}; }, 1s));
+}
+
+// Nobody chose a file: every one downloads, and none is a reader's.
+TEST_F(WrittenPiecesSubtitlesQuotaTest, TheFileJustFinishedStaysInTheIndex) {
+    add();
+    ASSERT_TRUE(wait_for([&] { return verified(); })) << engine_->get_status_json(id_);
+    EXPECT_TRUE(wait_for([&] { return !whole().empty(); }, 3s));
 }
 
 class WrittenPiecesLongOtherTest : public WrittenPiecesTest {

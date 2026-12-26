@@ -17,15 +17,21 @@
 ### Fixed — No engine without the proxy it was asked for (app #596)
 
 - `ss_engine_create` returns `NULL` when its configuration is not a JSON object, or when `proxy_enabled`,
-  `proxy_hostname`, `proxy_port` or `auth_token` has the wrong type. It went on with the defaults, which have no proxy.
-- These four are read before every other key: one of the wrong type anywhere else costs neither the proxy nor the token.
+  `proxy_hostname`, `proxy_port`, `auth_token` or `enable_webtorrent` has the wrong type. It went on with the defaults,
+  which have no proxy. The same when a `proxy_…` key is there without `proxy_enabled`.
+- These five are read before every other key: one of the wrong type anywhere else costs none of them.
+- **`ss_set_proxy` wants `"enabled"`**: `NULL`, an empty text, a JSON that is not an object or one without `"enabled"` is
+  `SS_ERR_INVALID_ARG` and leaves the proxy as it is. It switched the proxy off, and the DHT on. To switch it off:
+  `{"enabled": false}`. `flutter_seekserve` always says it.
+- A configuration that cannot be read is no longer quoted in the log, where a piece of the token could end.
 
 ### Fixed — From the review of 0.6.0 with the fixes of `dev`
 
 - The engine closed right after a change of files saves the last choice: besides the save at once it asks for one after the
   jobs the disk still has (`patches/libtorrent/0009` and `0016`), within `resume_flush_timeout` (app #597).
-- `max_storage_bytes` never takes from the index a wanted file or the one just finished, and a file it had taken comes back
-  when it is chosen again or finished (app #598).
+- `max_storage_bytes` never takes from the index the file just finished, those its torrent wants, subtitles included, or
+  those another torrent still downloads; a whole file of another torrent goes like any other, even if it was the last one
+  chosen there. A file it had taken comes back when it is wanted again or finished (app #598).
 - The control API closes a client that does not send its whole request, or stops taking in the answer, within
   `read_timeout`. Its 30 seconds had no effect, and twenty silent clients kept every other out (app #599).
 - A file or a `.torrent` that does not open is no longer named in the log: its number and the reason are there (app #600).

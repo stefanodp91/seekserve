@@ -173,6 +173,19 @@ WantedFiles MetadataCatalog::wanted_files(const TorrentId& id) const {
     return it->second.wanted;
 }
 
+std::vector<FileIndex> MetadataCatalog::files_to_download(const TorrentId& id) const {
+    std::lock_guard lock(mu_);
+    std::vector<FileIndex> files;
+    auto it = catalog_.find(id);
+    if (it == catalog_.end()) return files;
+    const auto& [reader, background] = it->second.wanted;
+    const auto priorities = wanted_file_priorities(it->second.files, reader, background);
+    for (std::size_t i = 0; i < priorities.size(); ++i) {
+        if (priorities[i] != lt::dont_download) files.push_back(static_cast<FileIndex>(i));
+    }
+    return files;
+}
+
 std::shared_ptr<const lt::torrent_info> MetadataCatalog::torrent_info(const TorrentId& id) const {
     std::lock_guard lock(mu_);
     auto it = catalog_.find(id);

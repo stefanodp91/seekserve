@@ -112,9 +112,11 @@ typedef void (*ss_event_callback_t)(const char* event_json, void* user_data);
 //     user does.
 //
 // NULL when the engine cannot be made, and when config_json is not a JSON
-// object or "proxy_enabled", "proxy_hostname", "proxy_port" or "auth_token"
-// has the wrong type: with the defaults in their place the engine would reach
-// the network without its proxy. A NULL or empty config_json is the defaults.
+// object, when "proxy_enabled", "proxy_hostname", "proxy_port", "auth_token" or
+// "enable_webtorrent" has the wrong type, or when there is a "proxy_…" key but
+// not "proxy_enabled": with the defaults in their place the engine would reach
+// the network without its proxy. A NULL or empty config_json is the defaults,
+// which have no proxy.
 __attribute__((visibility("default")))
 SeekServeEngine* ss_engine_create(const char* config_json);
 
@@ -257,6 +259,10 @@ ss_error_t ss_start_server(SeekServeEngine* engine,
 __attribute__((visibility("default")))
 ss_error_t ss_stop_server(SeekServeEngine* engine);
 
+// proxy_json: "enabled" (bool), "hostname" (string, default 127.0.0.1), "port"
+// (int, default 9050). SS_ERR_INVALID_ARG, with the proxy left as it is, when
+// it is NULL, not an object, without "enabled" or with a value of the wrong
+// type: the proxy goes off only with "enabled": false.
 __attribute__((visibility("default")))
 ss_error_t ss_set_proxy(SeekServeEngine* engine, const char* proxy_json);
 

@@ -7,8 +7,8 @@ register, roadmap) lives in the app repository, `obsidian-eclipse`, in
 ## The state on 2026-12-26
 
 `dev` holds the whole of 0.6.0 (pull request 1, up to `354421f`), the engine fixes made here up to `4562fad`, and those
-of the reviews of these and of the merge (app #596 to #600: see the changelog; the last ones have not been read by
-anyone else yet). Not published: `origin/dev` is `30ac539`, which the app pins. **The app cannot move to it yet**: it
+of the reviews of these and of the merge (app #596 to #600: see the changelog; what came after `5c83f89` has not been
+read by anyone else yet). Not published: `origin/dev` is `30ac539`, which the app pins. **The app cannot move to it yet**: it
 uses `controlsBuilder`, `SsPlayerControls` and `subtitleFileNames`, which the player of 0.6.0 does not have (app #586,
 the owner's choice).
 
@@ -412,19 +412,13 @@ The app pins this repository by commit and `flutter pub get` fetches it from Git
   - libtorrent failing closed with proxy port 0: no special case for port 0,
     TCP to `127.0.0.1:0` is refused, UDP without a SOCKS5 association is
     dropped (`udp_socket.cpp`).
-  `ss_set_proxy` treats a JSON without `"enabled"` as a disabled proxy
-  (`ProxyConfig.enabled` defaults to `false`); since app `93e6a73b` the
-  service always sends a JSON it builds itself, with `"enabled": true`. Keep
-  these semantics if the C API changes. Nothing changed in this repository.
+  Since app `93e6a73b` the service always sends a JSON it builds itself, with
+  `"enabled": true`. Until app #596 `ss_set_proxy` took a JSON without
+  `"enabled"` for a disabled proxy; now it refuses it.
 - HTTPS trackers and web seeds on Android need `ca_cert_file` (since `847c1be`); the app's service exports the system CAs (`AndroidCAStore`, `system:` aliases) to a PEM file and passes it. The iOS framework was not rebuilt and passes nothing: libtorrent looks for `/etc/ssl/cert.pem` there (the `__APPLE__` branch of `session_impl::start_session`), not checked on a device.
-- `parse_config` in `seekserve-capi/src/seekserve_c.cpp` reads every key inside one
-  `try`: a key of the wrong type (for example `ca_cert_file` or
-  `max_concurrent_torrents` not being a string or a number) throws before the
-  `proxy_*` keys are read, and the engine starts with the proxy **off**
-  (`ProxyConfig.enabled` defaults to `false`). The app's service always sends
-  the right types, so this cannot happen today; reading the proxy keys first,
-  or each key on its own, would keep the engine fail-closed (found by an
-  independent review of `847c1be` on 2026-09-23).
+- `parse_config` read every key inside one `try`, and one of the wrong type
+  started the engine with the proxy off: fixed with app #596
+  (`engine_config.cpp`).
 - Hybrid torrents added from a magnet with only `btih` (app BUG-71): fixed
   in `6c2decd` and `d5923ea`, reproduced first by `HybridTorrent.*` without
   leaving the Mac (no free hybrid torrent reachable through Tor was needed).

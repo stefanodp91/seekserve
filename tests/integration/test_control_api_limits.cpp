@@ -66,6 +66,8 @@ protected:
     // A connection that has sent `text` and waits.
     tcp::socket client(const std::string& text = "") {
         tcp::socket socket(clients_);
+        socket.open(tcp::v4());
+        socket.set_option(net::socket_base::receive_buffer_size(16 * 1024));
         socket.connect(tcp::endpoint(net::ip::make_address("127.0.0.1"), port_));
         if (!text.empty()) net::write(socket, net::buffer(text));
         return socket;
@@ -85,9 +87,24 @@ protected:
         return false;
     }
 
-    std::string answer() {
-        auto socket = client("GET /api/torrents HTTP/1.1\r\nHost: 127.0.0.1\r\n"
-                             "Authorization: Bearer tok\r\n\r\n");
+    static std::string request(const std::string& path) {
+        return "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer tok\r\n\r\n";
+    }
+
+    // Some 5 MB of file names, in the answer to /api/cache.
+    void fill_the_index() {
+        std::vector<FileInfo> files(15'000);
+        for (std::size_t i = 0; i < files.size(); ++i) {
+            files[i].index = static_cast<FileIndex>(i);
+            files[i].path = std::to_string(i) + std::string(180, 'x');
+            files[i].size = 1;
+        }
+        cache_->on_torrent_added("large", files);
+    }
+
+    // The status line; empty when the server closed the connection.
+    std::string answer(const std::string& path = "/api/torrents") {
+        auto socket = client(request(path));
         std::string text;
         char some[512];
         boost::system::error_code ec;
@@ -125,6 +142,21 @@ TEST_F(ControlApiLimitsTest, ARequestInDribsIsClosedToo) {
         closed = ec || moves(slow, 200ms);
     }
     EXPECT_TRUE(closed);
+}
+
+// It asks for an answer far larger than the sockets hold, and never reads.
+TEST_F(ControlApiLimitsTest, AClientThatDoesNotReadIsClosedToo) {
+    fill_the_index();
+    ASSERT_EQ(answer("/api/cache"), "HTTP/1.1 200 OK");
+    std::vector<tcp::socket> stuck;
+    for (int i = 0; i < kSlots; ++i) stuck.push_back(client(request("/api/cache")));
+    const auto until = std::chrono::steady_clock::now() + 20s;
+    std::string line;
+    while (line.empty() && std::chrono::steady_clock::now() < until) {
+        std::this_thread::sleep_for(200ms);
+        line = answer();
+    }
+    EXPECT_EQ(line, "HTTP/1.1 200 OK");
 }
 
 TEST_F(ControlApiLimitsTest, ARequestInTimeIsAnswered) {

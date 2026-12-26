@@ -1790,9 +1790,8 @@ void SeekServeEngine::index_again(const TorrentId& id, FileIndex file) {
 
 void SeekServeEngine::index_wanted_again(const TorrentId& id, const lt::torrent_handle& handle) {
     if (!cache_->has_quota()) return;
-    const auto wanted = catalog_.wanted_files(id);
     const auto there = handle.file_progress(lt::torrent_handle::piece_granularity);
-    for (FileIndex fi : {wanted.reader, wanted.background}) {
+    for (FileIndex fi : catalog_.files_to_download(id)) {
         const auto info = catalog_.get_file(id, fi);
         if (!info) continue;
         index_again(id, fi);
@@ -1806,13 +1805,15 @@ void SeekServeEngine::index_wanted_again(const TorrentId& id, const lt::torrent_
 
 void SeekServeEngine::enforce_quota(const TorrentId& id, FileIndex finished) {
     if (!cache_->has_quota()) return;
-    std::set<std::pair<TorrentId, FileIndex>> in_use{{id, finished}};
+    // A torrent keeps its last choice after its files are whole: those of the
+    // others go like any file, or a film watched last week would never leave.
+    OfflineCacheManager::Files in_use{{id, finished}};
+    OfflineCacheManager::Files downloading;
     for (const auto& torrent : sessions_->list_torrents()) {
-        const auto wanted = catalog_.wanted_files(torrent);
-        in_use.insert({torrent, wanted.reader});
-        in_use.insert({torrent, wanted.background});
+        auto& files = torrent == id ? in_use : downloading;
+        for (FileIndex fi : catalog_.files_to_download(torrent)) files.insert({torrent, fi});
     }
-    cache_->enforce_quota(in_use);
+    cache_->enforce_quota(in_use, downloading);
 }
 
 void SeekServeEngine::save_resume_answer(const lt::torrent_handle& handle, const TorrentId& id,

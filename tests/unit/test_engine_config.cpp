@@ -50,6 +50,51 @@ TEST(EngineConfig, WithoutAReadableProxyOrTokenThereIsNoEngine) {
     }
 }
 
+// A proxy half said was wanted: on or off, it has to be said.
+TEST(EngineConfig, AProxyNotSwitchedOnNorOffIsNoEngine) {
+    for (const char* half : {R"({"proxy_hostname":"127.0.0.1","proxy_port":9})",
+                             R"({"proxy_port":9})", R"({"proxy_enable":true})"}) {
+        EXPECT_FALSE(engine_config(half)) << half;
+    }
+    const auto off = engine_config(R"({"proxy_enabled":false,"proxy_port":9})");
+    ASSERT_TRUE(off);
+    EXPECT_FALSE(off->session.proxy.enabled);
+}
+
+// WebRTC goes around the proxy: a "no" is not lost to another key.
+TEST(EngineConfig, AWrongKeyDoesNotSwitchWebTorrentOn) {
+    const auto config = engine_config(R"({"save_path":1,"enable_webtorrent":false})");
+    ASSERT_TRUE(config);
+    EXPECT_FALSE(config->session.enable_webtorrent);
+    EXPECT_FALSE(engine_config(R"({"enable_webtorrent":"false"})"));
+}
+
+// The parser quotes what it was reading: here a token, there a folder.
+TEST(EngineConfig, TheLogDoesNotQuoteWhatCouldNotBeRead) {
+    ::testing::internal::CaptureStdout();
+    EXPECT_FALSE(engine_config(R"({"auth_token":"SECRET)"));
+    EXPECT_FALSE(proxy_config(R"({"hostname":"SECRET)"));
+    const auto log = ::testing::internal::GetCapturedStdout();
+    EXPECT_NE(log.find("C API"), std::string::npos) << log;
+    EXPECT_EQ(log.find("SECRET"), std::string::npos) << log;
+}
+
+// The proxy changes only when told how: anything else would switch it off.
+TEST(ProxyConfig, OnlyAnObjectThatSaysEnabledIsTaken) {
+    for (const char* vague : {static_cast<const char*>(nullptr), "", "[]", "null", "{}",
+                              R"("127.0.0.1:9050")", R"({"hostname":"127.0.0.1","port":9})",
+                              R"({"enabled":"true"})", R"({"enabled":true,"port":"9"})"}) {
+        EXPECT_FALSE(proxy_config(vague)) << (vague ? vague : "NULL");
+    }
+    const auto off = proxy_config(R"({"enabled":false})");
+    ASSERT_TRUE(off);
+    EXPECT_FALSE(off->enabled);
+    const auto on = proxy_config(R"({"enabled":true,"hostname":"127.0.0.1","port":9})");
+    ASSERT_TRUE(on);
+    EXPECT_TRUE(on->enabled);
+    EXPECT_EQ(on->port, 9);
+}
+
 TEST(EngineConfig, TheOtherKeysAreRead) {
     const auto config = engine_config(
         R"({"save_path":"/films","resume_data":true,"read_timeout":7,"max_storage_bytes":5})");
