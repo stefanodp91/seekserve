@@ -7,6 +7,8 @@ import 'package:flutter_seekserve_ui/src/utils/format.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'support/controls_of.dart';
+
 class _Playback extends PlatformPlayer {
   _Playback() : super(configuration: const PlayerConfiguration()) {
     state = state.copyWith(
@@ -107,7 +109,7 @@ void main() {
                   title: 'Beyond the Tide',
                   onBack: () {},
                   onFullscreenToggle: () {},
-                  onSubtitleChosen: (_) async {},
+                  controls: controlsOf(player, timeline),
                 ),
               ],
             ),

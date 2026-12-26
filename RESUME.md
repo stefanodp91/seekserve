@@ -8,9 +8,10 @@ register, roadmap) lives in the app repository, `obsidian-eclipse`, in
 
 `dev` holds the whole of 0.6.0 (pull request 1, up to `354421f`), the engine fixes made here up to `4562fad`, and those
 of the reviews of these and of the merge (app #596 to #600: see the changelog; what came after `fa187e1` has not been
-read by anyone else yet). Not published: `origin/dev` is `30ac539`, which the app pins. **The app cannot move to it yet**: it
-uses `controlsBuilder`, `SsPlayerControls` and `subtitleFileNames`, which the player of 0.6.0 does not have (app #586,
-the owner's choice).
+read by anyone else yet). The player of 0.6.0 has again what the app uses (`controlsBuilder`, `SsPlayerControls`,
+`subtitleFileNames`; app #571, #575, #576). Not published: `origin/dev` is `30ac539`, which the app pins. An app that
+moves here takes `media_kit`, `media_kit_video` and `media_kit_libs_android_video` from `external/media_kit` at the same
+commit, no longer from pub.dev.
 
 - libtorrent is `59b9c607b`: `git submodule update extern/libtorrent` after the pull. The patches of the old commit are
   in its working tree: take them away first (`git -C extern/libtorrent checkout -- .`).

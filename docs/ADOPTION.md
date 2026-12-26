@@ -266,6 +266,28 @@ The [default player configuration](../external/media_kit/media_kit/lib/src/playe
 
 The [Flutter texture test](../external/media_kit/media_kit_video/test/texture_test.dart) checks multiline text, empty cues, controller replacement and subscription removal. [Host tests](../flutter_seekserve_ui/test/extra_subtitles_test.dart) cover selection and timing. These use controlled events and do not certify every decoder or subtitle format.
 
+### Your own controls
+
+`SsVideoPlayer.controlsBuilder` replaces the buttons, the panels and the words of the player with a widget of the app. It is there from before the film opens, and stays the same over a new address or a retry. The film, its subtitles and the host's line are still drawn by the player.
+
+```dart
+import 'package:flutter/widgets.dart';
+import 'package:flutter_seekserve_ui/flutter_seekserve_ui.dart';
+
+Widget player(String url) => SsVideoPlayer(
+      streamUrl: url,
+      controlsBuilder: (context, controls) => ValueListenableBuilder<bool>(
+        valueListenable: controls.playing,
+        builder: (context, playing, _) => GestureDetector(
+          onTap: controls.playOrPause,
+          child: Text(playing ? 'Pause' : 'Play'),
+        ),
+      ),
+    );
+```
+
+[SsPlayerControls](../flutter_seekserve_ui/lib/src/player/ss_player_controls_api.dart) lists what there is to read and to ask. Use `phase` and `error` for a stream that does not answer, `wait` for a hold of the host, and `setBottomInset` to keep the subtitles above a bar. `subtitleScale` belongs to the player's own controls and has no effect here.
+
 ## 5. Make playback fast
 
 **Measure the workload you actually ship.** Selection, first byte, decoder callback and composed pixels are different events. For a service controlling the engine through the native API, the benchmark used the following fragment. Merge it with the app's existing settings. Keep the app's own tracker, proxy, storage and authentication choices.

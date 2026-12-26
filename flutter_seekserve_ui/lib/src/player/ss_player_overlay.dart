@@ -16,12 +16,11 @@ import 'ss_hold_overlay.dart';
 import 'ss_hold_transport.dart';
 import 'ss_app_wait.dart';
 import 'ss_buffering_overlay.dart';
+import 'ss_player_controls_api.dart';
 import 'ss_player_status_bar.dart';
 import 'ss_player_timeline.dart';
 import 'ss_strings.dart';
-import 'ss_subtitle_choice.dart';
 import 'ss_subtitle_text.dart';
-import 'ss_track_selector.dart';
 import 'ss_track_panel.dart';
 import 'ss_player_accent.dart';
 
@@ -37,61 +36,42 @@ bool _italian(BuildContext context) =>
 class SsPlayerOverlay extends StatefulWidget {
   final Player player;
 
+  /// What the buttons read and ask: the same an app's own controls get.
+  final SsPlayerControls controls;
+
   /// Where [player] is, for the seek bar and the ±10 s buttons.
   final SsPlayerTimeline timeline;
   final TorrentStatus? torrentStatus;
   final String error;
   final bool isFullscreen;
   final VoidCallback? onFullscreenToggle;
-  final List<FileInfo> torrentFiles;
-  final String Function(int fileIndex)? streamUrlBuilder;
-  final void Function(int fileIndex)? onFileSelectRequested;
-  final Set<int> pendingSubtitleFiles;
-  final void Function(Duration position)? onSeek;
-  final void Function({required bool isPlaying})? onPlayPause;
   final String? title;
   final VoidCallback? onBack;
 
-  /// Opens the stream again at a position: used for seeks while playback
-  /// waits for data, which a plain seek could not interrupt.
-  final Future<void> Function(Duration target)? onReopenAt;
-
   final SsStrings strings;
   final List<Widget> topBarActions;
-  final List<SsExtraSubtitle> extraSubtitles;
   final String? selectedExtraSubtitleId;
   final SsSubtitleHostController? subtitleHost;
   final ValueNotifier<double> subtitleScale;
   final ValueListenable<SsHold?>? appWait;
 
-  /// Puts on screen a subtitle chosen in the menu and tells the host.
-  final Future<void> Function(SsSubtitleChoice choice) onSubtitleChosen;
-
   const SsPlayerOverlay({
     super.key,
     required this.player,
+    required this.controls,
     required this.timeline,
     this.torrentStatus,
     this.error = '',
     this.isFullscreen = false,
     this.onFullscreenToggle,
-    this.torrentFiles = const [],
-    this.streamUrlBuilder,
-    this.onFileSelectRequested,
-    this.pendingSubtitleFiles = const {},
-    this.onSeek,
-    this.onPlayPause,
     this.title,
     this.onBack,
-    this.onReopenAt,
     this.strings = const SsStrings(),
     this.topBarActions = const [],
-    this.extraSubtitles = const [],
     this.selectedExtraSubtitleId,
     this.subtitleHost,
     required this.subtitleScale,
     this.appWait,
-    required this.onSubtitleChosen,
   });
 
   @override
@@ -148,19 +128,11 @@ class _PlayerOverlayState extends State<SsPlayerOverlay> {
   static const _subtitles = IconData(0xe619, fontFamily: 'MaterialIcons');
 
   /// Whether the video plays, for the waiting buttons.
-  late final ValueNotifier<bool> _playing = ValueNotifier(
-    widget.player.state.playing,
-  );
-  late final StreamSubscription<bool> _playingChanges = widget
-      .player
-      .stream
-      .playing
-      .listen((playing) => _playing.value = playing);
+  ValueListenable<bool> get _playing => widget.controls.playing;
 
   @override
   void initState() {
     super.initState();
-    _playingChanges;
     _scheduleHide();
   }
 
@@ -168,8 +140,6 @@ class _PlayerOverlayState extends State<SsPlayerOverlay> {
   void dispose() {
     _hideTimer?.cancel();
     _doubleTapWindow?.cancel();
-    unawaited(_playingChanges.cancel());
-    _playing.dispose();
     _scrubbing.dispose();
     _sheetStyle.dispose();
     final tracks = _tracks;
@@ -182,16 +152,7 @@ class _PlayerOverlayState extends State<SsPlayerOverlay> {
   }
 
   void _seekTo(Duration target) {
-    final reopen = widget.onReopenAt;
-    // A stream being opened again is not buffering for media_kit, but a
-    // seek would queue behind it.
-    final waits = widget.player.state.buffering || widget.timeline.isReopening;
-    if (reopen != null && waits) {
-      unawaited(reopen(target));
-    } else {
-      widget.player.seek(target);
-    }
-    widget.onSeek?.call(target);
+    widget.controls.seekTo(target);
     _onInteraction();
   }
 
@@ -235,12 +196,6 @@ class _PlayerOverlayState extends State<SsPlayerOverlay> {
 
   void _onInteraction() => _scheduleHide();
 
-  List<FileInfo> get _subtitleFiles =>
-      widget.torrentFiles.where((f) => f.isSubtitle).toList();
-
-  bool get _hasExternalSubtitles =>
-      _subtitleFiles.isNotEmpty && widget.streamUrlBuilder != null;
-
   String _trackLabel(bool audio, bool subs) {
     final s = widget.strings;
     if (!audio && !subs) return 'Volume';
@@ -254,59 +209,27 @@ class _PlayerOverlayState extends State<SsPlayerOverlay> {
 
   Future<void> _showTracks(bool audio, bool subs) async {
     _hideTimer?.cancel();
-    final tracks = widget.player.state.tracks;
-    final selected = widget.player.state.track;
-    final embedded = ssSubtitleTrackInfos(tracks.subtitle);
-    final extra = widget.selectedExtraSubtitleId;
-    final current = selected.subtitle.id;
-    final subtitleId = extra != null
-        ? 'extra:$extra'
-        : current == 'no' || current == 'auto'
-        ? 'off'
-        : embedded.any((t) => t.id == current)
-        ? 'embedded:$current'
-        : null;
+    final controls = widget.controls;
+    TrackGroup group(
+      String title,
+      SsTrackMenu menu,
+      ValueChanged<String> choose,
+    ) => (
+      title: title,
+      selected: menu.selectedId,
+      options: menu.options,
+      choose: (String id) {
+        if (mounted) choose(id);
+      },
+    );
     final groups = <TrackGroup>[
       if (audio)
-        (
-          title: widget.strings.audio,
-          selected: selected.audio.id,
-          options: [
-            for (final t in tracks.audio)
-              if (t.id != 'auto')
-                SsTrackOption(
-                  id: t.id,
-                  label: ssAudioTrackLabel(
-                    widget.strings,
-                    id: t.id,
-                    title: t.title,
-                    language: t.language,
-                  ),
-                  subtitle: t.title == null ? null : t.language,
-                ),
-          ],
-          choose: (String id) {
-            if (!mounted) return;
-            final track = tracks.audio.firstWhere((t) => t.id == id);
-            unawaited(widget.player.setAudioTrack(track));
-          },
-        ),
+        group(widget.strings.audio, controls.audio.value, controls.selectAudio),
       if (subs)
-        (
-          title: widget.strings.subtitles,
-          selected: subtitleId,
-          options: ssSubtitleMenuOptions(
-            strings: widget.strings,
-            embedded: embedded,
-            externalFiles: _subtitleFiles,
-            extras: widget.extraSubtitles,
-            pending: widget.pendingSubtitleFiles,
-          ),
-          choose: (String id) {
-            if (!mounted) return;
-            final choice = ssSubtitleChoiceOfMenuId(id, embedded);
-            if (choice != null) unawaited(widget.onSubtitleChosen(choice));
-          },
+        group(
+          widget.strings.subtitles,
+          controls.subtitles.value,
+          controls.selectSubtitle,
         ),
     ];
     final title = _trackLabel(audio, subs);
@@ -342,6 +265,11 @@ class _PlayerOverlayState extends State<SsPlayerOverlay> {
       }
     }
   }
+
+  late final _menus = Listenable.merge([
+    widget.controls.audio,
+    widget.controls.subtitles,
+  ]);
 
   Color get _accent => playerAccent(SsTheme.of(context));
   bool get _hasHeader =>
@@ -420,24 +348,15 @@ class _PlayerOverlayState extends State<SsPlayerOverlay> {
   }
 
   void _playOrPause() {
-    final playing = _playing.value;
-    widget.player.playOrPause();
-    widget.onPlayPause?.call(isPlaying: !playing);
+    widget.controls.playOrPause();
     _onInteraction();
   }
 
-  Widget _tools(bool wide) => StreamBuilder<Tracks>(
-    stream: widget.player.stream.tracks,
-    initialData: widget.player.state.tracks,
-    builder: (context, snap) {
-      final tracks = snap.data;
-      final audio =
-          (tracks?.audio.where((t) => t.id != 'auto').length ?? 0) > 1;
-      final subs = ssHasSubtitleChoices(
-        tracks?.subtitle ?? const [],
-        hasExternalFiles: _hasExternalSubtitles,
-        extras: widget.extraSubtitles,
-      );
+  Widget _tools(bool wide) => ListenableBuilder(
+    listenable: _menus,
+    builder: (context, _) {
+      final audio = widget.controls.audio.value.hasChoices;
+      final subs = widget.controls.subtitles.value.hasChoices;
       final label = _trackLabel(audio, subs);
       return Row(
         mainAxisSize: MainAxisSize.min,
@@ -488,8 +407,7 @@ class _PlayerOverlayState extends State<SsPlayerOverlay> {
 
   Widget _loading() => IgnorePointer(
     child: SsLoadingCircle(
-      buffering: widget.player.stream.buffering,
-      bufferingNow: widget.player.state.buffering,
+      buffering: widget.controls.buffering,
       playing: _playing,
       appWait: widget.appWait,
       circle: Stack(

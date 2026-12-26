@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_seekserve_ui/src/player/ss_player_view.dart';
 import 'package:flutter_seekserve_ui/src/player/ss_extra_subtitles.dart';
+import 'package:flutter_seekserve_ui/src/player/ss_player_controls_controller.dart';
 import 'package:flutter_seekserve_ui/src/player/ss_player_overlay.dart';
 import 'package:flutter_seekserve_ui/src/player/ss_player_timeline.dart';
 import 'package:flutter_seekserve_ui/src/player/ss_strings.dart';
@@ -8,6 +9,8 @@ import 'package:flutter_seekserve_ui/src/player/ss_subtitle_choice.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+
+import 'support/controls_of.dart';
 
 class _Platform extends PlatformPlayer {
   _Platform() : super(configuration: const PlayerConfiguration());
@@ -75,6 +78,7 @@ class _Movie {
   final showingExtra = ValueNotifier(false);
   final selected = <SsSubtitleChoice>[];
   int controlBuilds = 0;
+  late final SsPlayerControlsController controls;
 
   Future<void> mount(
     WidgetTester tester, {
@@ -103,6 +107,19 @@ class _Movie {
       tracks: const Tracks(subtitle: [SubtitleTrack('1', 'English', 'en')]),
       track: const Track(subtitle: SubtitleTrack('1', 'English', 'en')),
     );
+    SsPlayerControlsConfig config() => SsPlayerControlsConfig(
+      strings: strings,
+      extraSubtitles: const [SsExtraSubtitle(id: 'extra', label: 'Community')],
+      selectedExtraSubtitleId: showingExtra.value ? 'extra' : null,
+      onSubtitleChosen: selected.add,
+    );
+    controls = controlsOf(
+      controller.player,
+      timeline,
+      host: host,
+      config: config(),
+    );
+    showingExtra.addListener(() => controls.configure(config()));
     await tester.pumpWidget(
       WidgetsApp(
         navigatorKey: navigator,
@@ -132,10 +149,7 @@ class _Movie {
                 subtitleScale: subtitleScale,
                 subtitleHost: host,
                 selectedExtraSubtitleId: extra ? 'extra' : null,
-                extraSubtitles: const [
-                  SsExtraSubtitle(id: 'extra', label: 'Community'),
-                ],
-                onSubtitleChosen: (choice) async => selected.add(choice),
+                controls: controls,
               );
             }),
           ),
@@ -602,6 +616,40 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await old.player.dispose();
       await next.player.dispose();
+    },
+  );
+
+  testWidgets(
+    'under the controls of an app the film keeps its subtitles above what they cover',
+    (tester) async {
+      final controller = _Controller(20);
+      final covered = ValueNotifier<double>(0);
+      addTearDown(() {
+        controller.close();
+        covered.dispose();
+        return controller.player.dispose();
+      });
+      Future<void> show({required bool subtitles}) => tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: ssPlayerPicture(
+            controller,
+            bottomInset: covered,
+            subtitles: subtitles,
+          ),
+        ),
+      );
+      await show(subtitles: true);
+      controller.platformPlayer.emit(['A voice']);
+      await tester.pumpAndSettle();
+      final height = tester.getSize(find.byType(Video)).height;
+      expect(tester.getRect(find.text('A voice')).bottom, height - 24);
+      covered.value = 120;
+      await tester.pump();
+      expect(tester.getRect(find.text('A voice')).bottom, height - 144);
+      // A line of the host's is on now: never two at once.
+      await show(subtitles: false);
+      expect(find.text('A voice'), findsNothing);
     },
   );
 }

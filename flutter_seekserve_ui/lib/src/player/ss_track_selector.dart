@@ -5,6 +5,7 @@ import 'ss_track_panel.dart';
 import 'ss_player_accent.dart';
 
 /// A single option in a [SsTrackSelector].
+@immutable
 class SsTrackOption {
   final String id;
   final String label;
@@ -19,6 +20,17 @@ class SsTrackOption {
     this.subtitle,
     this.enabled = true,
   });
+
+  @override
+  bool operator ==(Object other) =>
+      other is SsTrackOption &&
+      other.id == id &&
+      other.label == label &&
+      other.subtitle == subtitle &&
+      other.enabled == enabled;
+
+  @override
+  int get hashCode => Object.hash(id, label, subtitle, enabled);
 }
 
 /// A bottom-anchored overlay panel for selecting audio or subtitle tracks.

@@ -9,11 +9,14 @@ import 'package:flutter_seekserve_ui/src/theme/ss_theme.dart';
 import 'package:flutter_seekserve_ui/src/player/ss_buffering_overlay.dart';
 import 'package:flutter_seekserve_ui/src/player/ss_hold_button.dart';
 import 'package:flutter_seekserve_ui/src/player/ss_extra_subtitles.dart';
+import 'package:flutter_seekserve_ui/src/player/ss_player_controls_controller.dart';
 import 'package:flutter_seekserve_ui/src/player/ss_player_overlay.dart';
 import 'package:flutter_seekserve_ui/src/player/ss_player_timeline.dart';
 import 'package:flutter_seekserve_ui/src/player/ss_subtitle_choice.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
+
+import 'support/controls_of.dart';
 
 const _english = AudioTrack('1', 'English', 'en');
 const _spanish = AudioTrack('2', 'Spanish', 'es');
@@ -47,6 +50,8 @@ class _Playback extends PlatformPlayer {
 
   void buffer() {
     playingController.add(true);
+    // As media_kit does: the state first.
+    state = state.copyWith(buffering: true);
     bufferingController.add(true);
   }
 }
@@ -107,6 +112,22 @@ void main() {
       final choices = <SsSubtitleChoice>[];
       final theme = ValueNotifier(SsThemeData.dark());
       final wait = ValueNotifier<SsHold?>(null);
+      final controls = controlsOf(
+        player,
+        timeline,
+        config: SsPlayerControlsConfig(
+          appWait: wait,
+          extraSubtitles: const [
+            SsExtraSubtitle(
+              id: 'fr',
+              label: 'French',
+              note: 'Not available yet',
+              enabled: false,
+            ),
+          ],
+          onSubtitleChosen: choices.add,
+        ),
+      );
       addTearDown(theme.dispose);
       addTearDown(wait.dispose);
       const cyan = Color(0xFF54E5D6);
@@ -194,15 +215,7 @@ void main() {
                       title: 'Beyond the Tide',
                       onBack: () {},
                       onFullscreenToggle: () {},
-                      extraSubtitles: const [
-                        SsExtraSubtitle(
-                          id: 'fr',
-                          label: 'French',
-                          note: 'Not available yet',
-                          enabled: false,
-                        ),
-                      ],
-                      onSubtitleChosen: (choice) async => choices.add(choice),
+                      controls: controls,
                     ),
                   ),
                 ],

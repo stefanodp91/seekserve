@@ -166,8 +166,7 @@ void main() {
         tester.pumpWidget(Directionality(
           textDirection: TextDirection.ltr,
           child: SsLoadingCircle(
-            buffering: Stream<bool>.value(buffering),
-            bufferingNow: buffering,
+            buffering: ValueNotifier(buffering),
             playing: ValueNotifier(playing),
             appWait: ValueNotifier<SsHold?>(wait),
             circle: const Text('circle'),

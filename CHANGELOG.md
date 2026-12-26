@@ -10,9 +10,23 @@
   to leave the index, as nothing of its progress changes.
 - The slim library lets through the six alerts of libtorrent that say what is written.
 - `patches/libtorrent/0017`, once 0004 here, and the new 0018 come after those of 0.6.0.
-- The player is the one of 0.6.0. What `dev` had and it does not have yet: `SsVideoPlayer.controlsBuilder`,
-  `SsPlayerControls`, `SsHold.tag`, `subtitleFileNames` (app #553, #575) and the fixes of the jump and of the menus
-  (app #571, #576). An app that uses them stays on `30ac539`.
+- The player is the one of 0.6.0, and draws its buttons from `SsPlayerControls`, the same an app's own controls get
+  (below): one rule for the jump, the menus and the wait, whoever draws them.
+
+### Added — An app can draw the player's controls (app #553, #575)
+
+- `SsVideoPlayer.controlsBuilder` draws the app's controls in place of the player's, from `SsPlayerControls`: where the
+  film is, what it waits for, the error, the tracks and the calls that change them. `subtitleScale` is then the app's
+  business, as the title and the back button are: the film's subtitles keep the size media_kit gives them, above
+  `setBottomInset`. [How to use it](docs/ADOPTION.md#your-own-controls).
+- `subtitleFileNames` says how the menu calls the subtitle files; `SsHold.tag` is the host's own, given back as it is.
+
+### Fixed — The jump and the menus of the player (app #571, #576)
+
+- A jump to a point already there, while mpv waits for a piece that is not, left the screen black until that piece came:
+  the stream opens again there after `unstickAfter`. The film that stands says it loads, though media_kit does not.
+- The menus tick the track mpv uses, also before anybody chooses; a subtitle file mpv has read is there once.
+- `initialSubtitle` waits for a file that `torrentFiles` lists only later.
 
 ### Fixed — No engine without the proxy it was asked for (app #596)
 

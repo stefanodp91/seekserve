@@ -136,32 +136,20 @@ class SsLoadingCircle extends StatelessWidget {
   const SsLoadingCircle({
     super.key,
     required this.buffering,
-    required this.bufferingNow,
     required this.playing,
     required this.circle,
     this.appWait,
   });
 
-  final Stream<bool> buffering;
-
-  /// What the player says now: the controls can be built again while the
-  /// video plays.
-  final bool bufferingNow;
+  final ValueListenable<bool> buffering;
   final ValueListenable<bool> playing;
   final ValueListenable<SsHold?>? appWait;
   final Widget circle;
 
   @override
-  Widget build(BuildContext context) => StreamBuilder<bool>(
-        stream: buffering,
-        initialData: bufferingNow,
-        builder: (context, snap) {
-          if (snap.data != true) return const SizedBox.shrink();
-          final wait = appWait;
-          return ListenableBuilder(
-            listenable: Listenable.merge([playing, ?wait]),
-            builder: (context, _) => playing.value && wait?.value == null ? circle : const SizedBox.shrink(),
-          );
-        },
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([buffering, playing, ?appWait]),
+        builder: (context, _) =>
+            buffering.value && playing.value && appWait?.value == null ? circle : const SizedBox.shrink(),
       );
 }

@@ -82,6 +82,30 @@ void main() {
       expect(const SsStrings().subtitlePending, 'Not available yet');
     });
 
+    test('a file is called as the host says, else by its name', () {
+      final options = ssSubtitleMenuOptions(
+        strings: const SsStrings(subtitlePending: 'Non ancora disponibile'),
+        embedded: const [],
+        externalFiles: [
+          for (final (index, name) in ['ita.srt', 'eng.srt', 'SDH.eng.srt', 'x.srt'].indexed)
+            FileInfo(index: index, path: 'Subs/$name', size: 10),
+        ],
+        extras: const [],
+        pending: const {2},
+        names: const {
+          0: SsSubtitleFileName('Italiano'),
+          1: SsSubtitleFileName('English', note: 'eng.srt'),
+          2: SsSubtitleFileName('English', note: 'SDH.eng.srt'),
+        },
+      );
+      expect([for (final o in options.skip(1)) (o.label, o.subtitle)], [
+        ('Italiano', null),
+        ('English', 'eng.srt'),
+        ('English', 'Non ancora disponibile'),
+        ('x.srt', null),
+      ]);
+    });
+
     test('the subtitles button shows for tracks, files or host choices alone', () {
       const extra = [SsExtraSubtitle(id: 'translated', label: 'Italiano (tradotto)')];
       expect(ssHasSubtitleChoices(const [], hasExternalFiles: false, extras: const []), isFalse);

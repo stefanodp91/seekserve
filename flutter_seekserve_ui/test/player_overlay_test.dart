@@ -4,10 +4,13 @@ import 'package:flutter_seekserve_ui/src/player/ss_extra_subtitles.dart';
 import 'package:flutter_seekserve_ui/src/player/ss_hold_button.dart';
 import 'package:flutter_seekserve_ui/src/atoms/ss_slider.dart';
 import 'package:flutter_seekserve_ui/src/player/ss_seek_controls.dart';
+import 'package:flutter_seekserve_ui/src/player/ss_player_controls_controller.dart';
 import 'package:flutter_seekserve_ui/src/player/ss_player_overlay.dart';
 import 'package:flutter_seekserve_ui/src/player/ss_player_timeline.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
+
+import 'support/controls_of.dart';
 
 class _Platform extends PlatformPlayer {
   _Platform() : super(configuration: const PlayerConfiguration());
@@ -91,9 +94,15 @@ void main() {
             onFullscreenToggle: () {},
             timeline: timeline,
             subtitleScale: subtitleScale,
-            onSeek: events.add,
-            onReopenAt: (target) async => reopened.add(target),
-            onSubtitleChosen: (_) async {},
+            controls: controlsOf(
+              player,
+              timeline,
+              config: SsPlayerControlsConfig(
+                appWait: wait,
+                onSeek: events.add,
+                onReopenAt: (target) async => reopened.add(target),
+              ),
+            ),
           ),
         ),
       ),
