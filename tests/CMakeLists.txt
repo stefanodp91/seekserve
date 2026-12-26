@@ -38,6 +38,8 @@ add_executable(seekserve-unit-tests
     unit/test_libtorrent_hashes.cpp
     unit/test_measured_settings.cpp
     unit/test_libtorrent_piece_picker.cpp
+    unit/test_engine_config.cpp
+    ${CMAKE_SOURCE_DIR}/seekserve-capi/src/engine_config.cpp
 )
 
 target_link_libraries(seekserve-unit-tests
@@ -48,6 +50,9 @@ target_link_libraries(seekserve-unit-tests
         GTest::gtest_main
         GTest::gmock
 )
+
+# How the C API reads its configuration, which the library does not show.
+target_include_directories(seekserve-unit-tests PRIVATE ${CMAKE_SOURCE_DIR}/seekserve-capi/src)
 
 target_compile_definitions(seekserve-unit-tests PRIVATE
     SEEKSERVE_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/fixtures"
@@ -88,6 +93,7 @@ add_executable(seekserve-integration-tests
     integration/test_http_range_server_passenger.cpp
     integration/test_http_range_server_prepare.cpp
     integration/test_http_range_server_limits.cpp
+    integration/test_control_api_limits.cpp
     integration/test_engine_streaming.cpp
     integration/test_engine_tick.cpp
     integration/test_end_to_end_stream.cpp

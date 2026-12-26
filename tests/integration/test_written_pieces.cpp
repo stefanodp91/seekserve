@@ -431,6 +431,71 @@ TEST_F(WrittenPiecesTest, APieceWrittenAfterThePauseIsSaved) {
     EXPECT_TRUE(wait_for([&] { return saved().count(piece) > 0; }, 3s)) << piece;
 }
 
+// The choice of files is a job of the disk too, and one asked during another
+// waits for it: the last one is saved, not the one under way when it closed.
+TEST_F(WrittenPiecesTest, TheEngineClosedRightAfterAChoiceOfFilesSavesTheLast) {
+    proxy_.limit_download(kPiece / 2);
+    add();
+    std::future<void> closed;
+    {
+        HeldWrite choice(HeldWrite::kPriorities);
+        ASSERT_TRUE(engine_->set_wanted_files(id_, 0, -1));
+        ASSERT_TRUE(wait_for([&] { return choice.reached(); }));
+        ASSERT_TRUE(engine_->set_wanted_files(id_, 1, -1));
+        closed = close();
+        std::this_thread::sleep_for(200ms);
+    }
+    closed.get();
+
+    lt::error_code ec;
+    const auto row = lt::read_resume_data(OfflineCacheManager(cache_).load_resume_data(id_), ec);
+    ASSERT_FALSE(ec) << ec.message();
+    ASSERT_EQ(row.file_priorities.size(), 2u);
+    EXPECT_EQ(row.file_priorities[0], lt::dont_download);
+    EXPECT_NE(row.file_priorities[1], lt::dont_download);
+}
+
+// Room in the index for one of the two files.
+class WrittenPiecesQuotaTest : public WrittenPiecesTest {
+protected:
+    void configure(SeekServeEngine::Config& config) const override {
+        config.cache.max_storage_bytes = film_size() + film_size() / 2;
+        config.session.close_redundant_connections = false;
+    }
+    // The connection stays when a file is finished: the next one needs it.
+    void SetUp() override {
+        WrittenPiecesTest::SetUp();
+        lt::settings_pack sp;
+        sp.set_bool(lt::settings_pack::close_redundant_connections, false);
+        seeder_->apply_settings(sp);
+    }
+    std::set<FileIndex> whole() const {
+        std::set<FileIndex> files;
+        for (const auto& entry : OfflineCacheManager(cache_).list_cached()) {
+            if (entry.offline_ready) files.insert(entry.file_index);
+        }
+        return files;
+    }
+};
+
+TEST_F(WrittenPiecesQuotaTest, TheWantedFilesStayInTheIndexOverTheQuota) {
+    add_and_choose(/*behind=*/1);
+    ASSERT_TRUE(wait_for([&] { return verified(); })) << engine_->get_status_json(id_);
+
+    EXPECT_TRUE(wait_for([&] { return whole() == std::set<FileIndex>{0, 1}; }, 3s));
+}
+
+TEST_F(WrittenPiecesQuotaTest, AFileThatLeftTheIndexComesBackWhenItIsChosenAgain) {
+    add_and_choose(/*behind=*/-1);
+    ASSERT_TRUE(wait_for([&] { return whole() == std::set<FileIndex>{0}; }));
+    ASSERT_TRUE(engine_->select_file(id_, 1));
+    ASSERT_TRUE(wait_for([&] { return whole() == std::set<FileIndex>{1}; }))
+        << engine_->get_status_json(id_);
+
+    ASSERT_TRUE(engine_->select_file(id_, 0));
+    EXPECT_TRUE(wait_for([&] { return whole().count(0) == 1; }, 3s));
+}
+
 class WrittenPiecesLongOtherTest : public WrittenPiecesTest {
 protected:
     // Too long to be there before the film: some of its pieces may be asked

@@ -110,6 +110,11 @@ typedef void (*ss_event_callback_t)(const char* event_json, void* user_data);
 //     that asks until the process ends. Elsewhere it changes nothing. Meant
 //     for debug builds: a release keeps the system log free of what the
 //     user does.
+//
+// NULL when the engine cannot be made, and when config_json is not a JSON
+// object or "proxy_enabled", "proxy_hostname", "proxy_port" or "auth_token"
+// has the wrong type: with the defaults in their place the engine would reach
+// the network without its proxy. A NULL or empty config_json is the defaults.
 __attribute__((visibility("default")))
 SeekServeEngine* ss_engine_create(const char* config_json);
 

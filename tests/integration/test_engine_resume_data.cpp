@@ -799,6 +799,16 @@ TEST_F(EngineResumeDataTrackersTest, AnUnknownTorrentIsNotFound) {
 
 // A torrent added again from its resume data keeps the id it was stored
 // under, whatever its hashes say (a hybrid added by its v1 hash, app BUG-71).
+// The name of a .torrent says what the user watches: the log has the reason.
+TEST_F(EngineResumeDataTest, ATorrentFileThatDoesNotLoadIsNotNamedInTheLog) {
+    SeekServeEngine engine(config_);
+    ::testing::internal::CaptureStdout();
+    EXPECT_FALSE(engine.add_torrent((dir_ / "What I Watch.torrent").string()));
+    const auto log = ::testing::internal::GetCapturedStdout();
+    EXPECT_NE(log.find("[error]"), std::string::npos) << log;
+    EXPECT_EQ(log.find("What I Watch"), std::string::npos) << log;
+}
+
 TEST_F(EngineResumeDataTest, ARestoredTorrentKeepsTheIdItHad) {
     auto torrent = make_torrent(dir_, "a.mkv", 7);
     lt::error_code ec;

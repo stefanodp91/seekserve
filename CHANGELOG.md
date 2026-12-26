@@ -14,6 +14,22 @@
   `SsPlayerControls`, `SsHold.tag`, `subtitleFileNames` (app #553, #575) and the fixes of the jump and of the menus
   (app #571, #576). An app that uses them stays on `30ac539`.
 
+### Fixed — No engine without the proxy it was asked for (app #596)
+
+- `ss_engine_create` returns `NULL` when its configuration is not a JSON object, or when `proxy_enabled`,
+  `proxy_hostname`, `proxy_port` or `auth_token` has the wrong type. It went on with the defaults, which have no proxy.
+- These four are read before every other key: one of the wrong type anywhere else costs neither the proxy nor the token.
+
+### Fixed — From the review of 0.6.0 with the fixes of `dev`
+
+- The engine closed right after a change of files saves the last choice: besides the save at once it asks for one after the
+  jobs the disk still has (`patches/libtorrent/0009` and `0016`), within `resume_flush_timeout` (app #597).
+- `max_storage_bytes` never takes from the index a wanted file or the one just finished, and a file it had taken comes back
+  when it is chosen again or finished (app #598).
+- The control API closes a client that does not send its whole request, or stops taking in the answer, within
+  `read_timeout`. Its 30 seconds had no effect, and twenty silent clients kept every other out (app #599).
+- A file or a `.torrent` that does not open is no longer named in the log: its number and the reason are there (app #600).
+
 ### Fixed — A piece is read from the file only once it is written there (app #582)
 
 - libtorrent has a piece as soon as its hash passes, when its last blocks may still wait to be written. A stream opened in

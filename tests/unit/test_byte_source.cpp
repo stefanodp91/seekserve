@@ -434,6 +434,20 @@ TEST_F(ByteSourceTest, ReadFromNonExistentFile) {
     EXPECT_EQ(result.error(), make_error_code(errc::io_error));
 }
 
+// The log says which file, not what it is called: that is what the user
+// watches, and on Android an error reaches the system log.
+TEST_F(ByteSourceTest, AFileThatDoesNotOpenIsNotNamedInTheLog) {
+    mark_all_complete();
+    file_path_ = (tmp_dir_ / "What I Watch.mkv").string();
+    auto src = make_source();
+
+    ::testing::internal::CaptureStdout();
+    EXPECT_FALSE(src->read(0, 10).ok());
+    const auto log = ::testing::internal::GetCapturedStdout();
+    EXPECT_NE(log.find("[error]"), std::string::npos) << log;
+    EXPECT_EQ(log.find("What I Watch"), std::string::npos) << log;
+}
+
 TEST_F(ByteSourceTest, ReadEntireFile) {
     mark_all_complete();
     auto src = make_source();

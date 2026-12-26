@@ -1,10 +1,12 @@
 if(SEEKSERVE_CAPI_STATIC)
     add_library(seekserve-capi STATIC
         src/seekserve_c.cpp
+        src/engine_config.cpp
     )
 else()
     add_library(seekserve-capi SHARED
         src/seekserve_c.cpp
+        src/engine_config.cpp
     )
 endif()
 

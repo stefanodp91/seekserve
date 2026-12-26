@@ -33,8 +33,13 @@ void ss_engine_destroy(SeekServeEngine* engine);
 
 All fields are optional. Unknown fields are ignored.
 
+`ss_engine_create` returns `NULL` when the text is not a JSON object, or when `proxy_enabled`,
+`proxy_hostname`, `proxy_port` or `auth_token` has the wrong type: an engine with the defaults in their
+place would reach the network without its proxy. Any other field of the wrong type keeps its default, as
+do those read after it, and costs neither the proxy nor the token.
+
 The stream servers take three more keys, in seconds (app BUG-88): `read_timeout` (default
-30) for the whole request to arrive; `connection_timeout` (default 0 = no limit) for a write
+30) for the whole request to arrive, to the control API too; `connection_timeout` (default 0 = no limit) for a write
 to the newest reader of a stream; `stale_reader_timeout` (default 0 = no limit) for a reader
 that a newer request of its stream left behind. See `HTTP_RANGE_SPEC.md`.
 

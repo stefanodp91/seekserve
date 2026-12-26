@@ -160,9 +160,8 @@ TEST_F(CApiTest, CreateWithEmptyConfig) {
 }
 
 TEST_F(CApiTest, CreateWithInvalidJson) {
-    SeekServeEngine* engine = ss_engine_create("{not valid json");
-    ASSERT_NE(engine, nullptr);  // should use defaults, not crash
-    ss_engine_destroy(engine);
+    // Not the defaults: they have no proxy, and the text may ask for one.
+    EXPECT_EQ(ss_engine_create("{not valid json"), nullptr);
 }
 
 TEST_F(CApiTest, DestroyNull) {

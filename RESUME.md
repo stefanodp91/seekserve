@@ -7,9 +7,10 @@ register, roadmap) lives in the app repository, `obsidian-eclipse`, in
 ## The state on 2026-12-26
 
 `dev` holds the whole of 0.6.0 (pull request 1, up to `354421f`), the engine fixes made here up to `4562fad`, and those
-of the review of these (what follows a failed write: see the changelog; no one else has read them yet). Not
-published: `origin/dev` is `30ac539`, which the app pins. **The app cannot move to it yet**: it uses `controlsBuilder`,
-`SsPlayerControls` and `subtitleFileNames`, which the player of 0.6.0 does not have (app #586, the owner's choice).
+of the reviews of these and of the merge (app #596 to #600: see the changelog; the last ones have not been read by
+anyone else yet). Not published: `origin/dev` is `30ac539`, which the app pins. **The app cannot move to it yet**: it
+uses `controlsBuilder`, `SsPlayerControls` and `subtitleFileNames`, which the player of 0.6.0 does not have (app #586,
+the owner's choice).
 
 - libtorrent is `59b9c607b`: `git submodule update extern/libtorrent` after the pull. The patches of the old commit are
   in its working tree: take them away first (`git -C extern/libtorrent checkout -- .`).
@@ -17,8 +18,9 @@ published: `origin/dev` is `30ac539`, which the app pins. **The app cannot move 
 - `seekserve-pending-write-tests` is not in `all`: build it by name.
 - Tests, offline groups only, seen passing in the presets `debug` and `slim`. In `slim` those that watch or refuse SQL
   statements are left out: its SQLite has neither traces nor triggers.
-- Not tried: a phone, Tor, the Android library. `patches/libtorrent/0010` bounds the requests with fixed times: look at the
-  speed through Tor first.
+- Tried on a Pixel 4 through Tor at `c0f1eba`, with a program of its own (app #586); not from the app's screens, nor what
+  came after. The app's JNI bridge has to be linked again with the new library (app #593). `patches/libtorrent/0010`
+  bounds the requests with fixed times: the speed through Tor was no lower.
 
 ## The state on 2026-12-20
 

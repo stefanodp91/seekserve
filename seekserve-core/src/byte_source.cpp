@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <system_error>
 #include <thread>
 
 #include <fcntl.h>
@@ -190,7 +191,9 @@ Result<std::vector<std::uint8_t>> ByteSource::read_from_disk(std::int64_t offset
     std::vector<std::uint8_t> buf(static_cast<std::size_t>(len));
     const int fd = ::open(file_path_.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
-        logger::error("ByteSource: failed to open file '{}'", file_path_);
+        // Not its name, which says what is being watched.
+        logger::error("ByteSource: file {} did not open: {}", file_idx_,
+                      std::generic_category().message(errno));
         return make_error_code(errc::io_error);
     }
 

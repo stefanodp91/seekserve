@@ -315,8 +315,9 @@ void SeekServeEngine::wire_alerts() {
             const auto& id = *found;
             auto fi = static_cast<FileIndex>(a.index);
 
+            index_again(id, fi);
             cache_->on_file_completed(id, fi);
-            cache_->enforce_quota();
+            enforce_quota(id, fi);
             fire_event("file_completed",
                 "{\"torrent_id\":\"" + id + "\",\"file_index\":" + std::to_string(fi) + "}");
             // No flush here: it holds back the hashes and the reads of the
@@ -845,6 +846,8 @@ Result<void> SeekServeEngine::want_files(const TorrentId& id, FileIndex reader,
             }
         }
 
+        index_wanted_again(id, handle);
+
         if (reader >= 0 && !keeps_reader) {
             auto state = std::make_unique<TorrentState>();
 
@@ -1183,7 +1186,8 @@ Result<std::uint16_t> SeekServeEngine::start_server(std::uint16_t port) {
         });
 
     api_server_ = std::make_unique<ControlApiServer>(
-        ioc_, *sessions_, catalog_, *http_server_, *cache_, config_.auth_token);
+        ioc_, *sessions_, catalog_, *http_server_, *cache_, config_.auth_token,
+        config_.server.read_timeout);
 
     api_server_->set_shutdown_callback([this]() { stop_from_control_api(); });
     ControlApiServer::Commands commands;
@@ -1750,13 +1754,14 @@ void SeekServeEngine::request_resume_data(const TorrentId& id) {
 }
 
 void SeekServeEngine::request_resume_data(const lt::torrent_handle& handle,
-                                          bool even_if_unchanged) {
+                                          bool even_if_unchanged, bool after_the_disk) {
     if (!config_.session.resume_data || !handle.is_valid()) return;
 
     // With the info dictionary, so the files are known at the next start;
     // only if something changed, so an idle torrent is not written again.
     auto flags = lt::torrent_handle::save_info_dict;
     if (!even_if_unchanged) flags |= lt::torrent_handle::only_if_modified;
+    if (after_the_disk) flags |= lt::torrent_handle::flush_disk_cache;
 
     {
         std::lock_guard lock(resume_mu_);
@@ -1776,6 +1781,38 @@ void SeekServeEngine::request_all_resume_data() {
     for (const auto& id : sessions_->list_torrents()) {
         request_resume_data(id);
     }
+}
+
+void SeekServeEngine::index_again(const TorrentId& id, FileIndex file) {
+    if (!cache_->has_quota()) return;
+    if (auto info = catalog_.get_file(id, file)) cache_->on_torrent_added(id, {info.value()});
+}
+
+void SeekServeEngine::index_wanted_again(const TorrentId& id, const lt::torrent_handle& handle) {
+    if (!cache_->has_quota()) return;
+    const auto wanted = catalog_.wanted_files(id);
+    const auto there = handle.file_progress(lt::torrent_handle::piece_granularity);
+    for (FileIndex fi : {wanted.reader, wanted.background}) {
+        const auto info = catalog_.get_file(id, fi);
+        if (!info) continue;
+        index_again(id, fi);
+        // One that is whole ended before: libtorrent does not say it again.
+        if (fi < static_cast<FileIndex>(there.size()) &&
+            there[static_cast<std::size_t>(fi)] >= info.value().size) {
+            cache_->on_file_completed(id, fi);
+        }
+    }
+}
+
+void SeekServeEngine::enforce_quota(const TorrentId& id, FileIndex finished) {
+    if (!cache_->has_quota()) return;
+    std::set<std::pair<TorrentId, FileIndex>> in_use{{id, finished}};
+    for (const auto& torrent : sessions_->list_torrents()) {
+        const auto wanted = catalog_.wanted_files(torrent);
+        in_use.insert({torrent, wanted.reader});
+        in_use.insert({torrent, wanted.background});
+    }
+    cache_->enforce_quota(in_use);
 }
 
 void SeekServeEngine::save_resume_answer(const lt::torrent_handle& handle, const TorrentId& id,
@@ -1859,6 +1896,12 @@ void SeekServeEngine::flush_resume_data() {
     // What is written by now first, or one slow write could cost all of it.
     request_all_resume_data();
     ask_for_last_flushes();
+    // And what the disk is still doing: the last choice of files is saved
+    // once it is in place (patches/libtorrent/0009 and 0016).
+    for (const auto& id : sessions_->list_torrents()) {
+        request_resume_data(sessions_->get_handle(id), /*even_if_unchanged=*/false,
+                            /*after_the_disk=*/true);
+    }
 
     std::unique_lock lock(resume_mu_);
     bool done = resume_cv_.wait_until(

@@ -4,6 +4,7 @@
 #include <string>
 #include <cstdint>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <mutex>
@@ -24,12 +25,15 @@ namespace seekserve {
 
 class ControlApiServer {
 public:
+    // `read_timeout`: how long a client may take to send its whole request, or
+    // to take in more of the answer; 0 = no limit.
     ControlApiServer(net::io_context& ioc,
                      TorrentSessionManager& sessions,
                      MetadataCatalog& catalog,
                      HttpRangeServer& range_server,
                      OfflineCacheManager& cache,
-                     const std::string& auth_token);
+                     const std::string& auth_token,
+                     std::chrono::seconds read_timeout = ServerConfig{}.read_timeout);
     ~ControlApiServer();
 
     Result<std::uint16_t> start(std::uint16_t port = 0);
@@ -78,6 +82,7 @@ private:
     HttpRangeServer& range_server_;
     OfflineCacheManager& cache_;
     std::string auth_token_;
+    std::chrono::seconds read_timeout_;
     std::unique_ptr<tcp::acceptor> acceptor_;
     std::atomic<std::uint16_t> port_{0};
     std::atomic<bool> running_{false};

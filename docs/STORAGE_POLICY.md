@@ -78,12 +78,13 @@ When `max_storage_bytes > 0`, the cache enforces a storage quota:
 
 1. Query how much of all the files is downloaded
 2. While total > quota:
-   - Select LRU entry with something downloaded (`ORDER BY last_access ASC`)
+   - Select LRU entry with something downloaded (`ORDER BY last_access ASC`), leaving out the files the torrents want now
+     and the one just finished: the quota can stay exceeded while they are in use
    - Delete entry from the SQLite database
 3. Called by the engine after each `on_file_completed()`
 
 `last_access` is when the progress last changed or the file was last chosen for a reader: a whole file that is watched
-again is not the first to go.
+again is not the first to go. A file the quota took away has its entry back when it is chosen again or finished.
 
 **Note**: `enforce_quota()` only removes database entries. Physical files on disk are NOT deleted — they remain until libtorrent removes them via `remove_torrent(delete_files=true)`.
 

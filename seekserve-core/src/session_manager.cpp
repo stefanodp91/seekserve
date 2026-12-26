@@ -244,7 +244,8 @@ Result<TorrentId> TorrentSessionManager::add_torrent(const AddTorrentParams& par
         lt::error_code ec;
         atp = lt::load_torrent_file(params.uri, ec, lt::load_torrent_limits{});
         if (ec) {
-            logger::error("Failed to load .torrent file '{}': {}", params.uri, ec.message());
+            // Not its name, which says what is being watched.
+            logger::error("Failed to load a .torrent file: {}", ec.message());
             return make_error_code(errc::invalid_argument);
         }
     }

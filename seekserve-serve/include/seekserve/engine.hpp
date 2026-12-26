@@ -318,9 +318,16 @@ private:
     // the id yet while the torrent is still being added.
     // `even_if_unchanged`: without libtorrent's only_if_modified, for a change
     // the engine wants kept whatever libtorrent thinks of it.
-    void request_resume_data(const lt::torrent_handle& handle, bool even_if_unchanged = false);
+    // `after_the_disk`: answered once the jobs the disk has now are done.
+    void request_resume_data(const lt::torrent_handle& handle, bool even_if_unchanged = false,
+                             bool after_the_disk = false);
     void request_resume_data(const TorrentId& id);
     void request_all_resume_data();
+    // The index of the cache under max_storage_bytes, when there is one: a
+    // file in use has its row, back if the quota had taken it, and keeps it.
+    void index_again(const TorrentId& id, FileIndex file);
+    void index_wanted_again(const TorrentId& id, const lt::torrent_handle& handle);
+    void enforce_quota(const TorrentId& id, FileIndex finished);
     // Writes an answer in the torrent's row, unless the torrent was removed or
     // the answer counts pieces that may not be written: a whole torrent's has
     // them all, and the flush that settles them asks again (app #585).

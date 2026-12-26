@@ -1,6 +1,8 @@
 #pragma once
 
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 #include <mutex>
 #include <chrono>
@@ -38,7 +40,11 @@ public:
 
     std::vector<CacheEntry> list_cached() const;
     bool is_offline_ready(const TorrentId& id, FileIndex fi) const;
-    void enforce_quota();
+    // Takes the files left alone the longest out of the index until it is
+    // within max_storage_bytes; never those in `keep`, which are in use.
+    void enforce_quota(const std::set<std::pair<TorrentId, FileIndex>>& keep = {});
+    // Whether enforce_quota() can take anything away.
+    bool has_quota() const { return config_.max_storage_bytes > 0; }
 
     // Torrent URI persistence
     void save_torrent_uri(const TorrentId& id, const std::string& uri);

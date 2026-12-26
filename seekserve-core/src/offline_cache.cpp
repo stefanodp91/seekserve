@@ -292,7 +292,7 @@ bool OfflineCacheManager::is_offline_ready(const TorrentId& id, FileIndex fi) co
     return ready;
 }
 
-void OfflineCacheManager::enforce_quota() {
+void OfflineCacheManager::enforce_quota(const std::set<std::pair<TorrentId, FileIndex>>& keep) {
     std::lock_guard lock(mu_);
     if (!db_ || config_.max_storage_bytes <= 0) return;
 
@@ -325,6 +325,7 @@ void OfflineCacheManager::enforce_quota() {
         auto tid = std::string(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0)));
         auto fi = sqlite3_column_int(stmt, 1);
         auto size = sqlite3_column_int64(stmt, 2);
+        if (keep.count({tid, fi})) continue;
         to_delete.emplace_back(tid, fi);
         total -= size;
     }

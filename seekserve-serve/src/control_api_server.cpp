@@ -1,4 +1,5 @@
 #include "seekserve/control_api_server.hpp"
+#include "connection_stream.hpp"
 #include "seekserve/auth_utils.hpp"
 #include "seekserve/url_path.hpp"
 
@@ -45,13 +46,15 @@ ControlApiServer::ControlApiServer(net::io_context& ioc,
                                    MetadataCatalog& catalog,
                                    HttpRangeServer& range_server,
                                    OfflineCacheManager& cache,
-                                   const std::string& auth_token)
+                                   const std::string& auth_token,
+                                   std::chrono::seconds read_timeout)
     : ioc_(ioc)
     , sessions_(sessions)
     , catalog_(catalog)
     , range_server_(range_server)
     , cache_(cache)
     , auth_token_(auth_token)
+    , read_timeout_(read_timeout)
     , commands_(own_commands())
 {
 }
@@ -208,12 +211,6 @@ void ControlApiServer::do_accept() {
                 boost::system::error_code close_ec;
                 socket.close(close_ec);
             } else {
-                struct timeval tv;
-                tv.tv_sec = 30;
-                tv.tv_usec = 0;
-                setsockopt(socket.native_handle(), SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-                setsockopt(socket.native_handle(), SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-
                 auto leave = [connections, fd](std::unique_ptr<tcp::socket>& conn) {
                     {
                         // Out of the set before the fd can be reused.
@@ -255,7 +252,24 @@ void ControlApiServer::handle_connection(tcp::socket& socket) {
     http::request<http::string_body> req;
 
     boost::system::error_code ec;
-    http::read(socket, buffer, req, ec);
+    socket.non_blocking(true, ec);
+    if (ec) {
+        logger::error("ControlApiServer: no limits on a connection: {}", ec.message());
+        return;
+    }
+    // The whole request has the time to arrive, and as long the client to
+    // take in more of the answer. 0 = no limit.
+    const auto limit = read_timeout_;
+    const auto deadline = ConnectionStream::Clock::now() + limit;
+    ConnectionStream stream(
+        socket,
+        [&](ConnectionStream::Clock::duration) {
+            return limit.count() == 0 || ConnectionStream::Clock::now() < deadline;
+        },
+        [&](ConnectionStream::Clock::duration stalled) {
+            return limit.count() == 0 || stalled < limit;
+        });
+    http::read(stream, buffer, req, ec);
     if (ec) {
         logger::debug("ControlApiServer: read error: {}", ec.message());
         return;
@@ -273,7 +287,7 @@ void ControlApiServer::handle_connection(tcp::socket& socket) {
         res.body() = R"({"error":"Request body too large"})";
         res.prepare_payload();
         boost::system::error_code write_ec;
-        http::write(socket, res, write_ec);
+        http::write(stream, res, write_ec);
         return;
     }
 
@@ -287,7 +301,7 @@ void ControlApiServer::handle_connection(tcp::socket& socket) {
         res.body() = body.dump(-1, ' ', false, json::error_handler_t::replace);
         res.prepare_payload();
         boost::system::error_code write_ec;
-        http::write(socket, res, write_ec);
+        http::write(stream, res, write_ec);
     };
 
     auto send_error = [&](http::status status, const std::string& message) {
@@ -304,7 +318,7 @@ void ControlApiServer::handle_connection(tcp::socket& socket) {
         res.set(http::field::connection, "close");
         res.prepare_payload();
         boost::system::error_code write_ec;
-        http::write(socket, res, write_ec);
+        http::write(stream, res, write_ec);
         return;
     }
 
