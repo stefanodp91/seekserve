@@ -15,6 +15,7 @@
 #include <fstream>
 #include <future>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
@@ -129,7 +130,12 @@ protected:
         config.auth_token = "tok";
         configure(config);
         cache_ = config.cache;
-        engine_ = std::make_unique<SeekServeEngine>(config);
+        config_ = config;
+        start_engine();
+    }
+
+    void start_engine() {
+        engine_ = std::make_unique<SeekServeEngine>(config_);
         ASSERT_TRUE(engine_->start_server(0));
     }
 
@@ -283,6 +289,7 @@ protected:
     std::unique_ptr<lt::session> seeder_;
     LoopbackSocks5 proxy_;
     CacheConfig cache_;
+    SeekServeEngine::Config config_;
     std::unique_ptr<SeekServeEngine> engine_;
     TorrentId id_;
 };
@@ -534,19 +541,126 @@ TEST_F(WrittenPiecesQuotaTest, AFileThatLeftTheIndexComesBackWhenItIsFinished) {
     EXPECT_TRUE(wait_for([&] { return whole().count(0) == 1; }));
 }
 
-// Subtitles come with the video, wanted as much: two files of a torrent and
-// room for neither.
-class WrittenPiecesSubtitlesQuotaTest : public WrittenPiecesQuotaTest {
+// Room for no file: what stays in the index is what is in use.
+class WrittenPiecesNoRoomTest : public WrittenPiecesQuotaTest {
 protected:
     void configure(SeekServeEngine::Config& config) const override {
         WrittenPiecesQuotaTest::configure(config);
         config.cache.max_storage_bytes = 1;
     }
-    void SetUp() override {
-        other_name_ = "b.srt";
-        WrittenPiecesQuotaTest::SetUp();
+    std::optional<CacheEntry> row(const TorrentId& id) const {
+        for (const auto& entry : OfflineCacheManager(cache_).list_cached()) {
+            if (entry.torrent_id == id && entry.file_index == 0) return entry;
+        }
+        return std::nullopt;
+    }
+    // The film paused with some of it there, and the index told.
+    void download_some() {
+        add_and_choose(/*behind=*/-1, kPiece * 2);
+        ASSERT_TRUE(wait_for([&] {
+            const auto film = row(id_);
+            return film && film->progress > 0.1;
+        }));
+        ASSERT_TRUE(engine_->pause_torrent(id_));
+        ASSERT_LT(status().value("progress", 1.0), 1.0);
+        proxy_.limit_download(0);
+    }
+    // Another torrent's film ends, and has the index brought within the quota.
+    void finish_another() {
+        const auto other = add(*second_);
+        ASSERT_TRUE(engine_->select_file(other, 0));
+        ASSERT_TRUE(wait_for([&] {
+            const auto film = row(other);
+            return film && film->offline_ready;
+        })) << engine_->get_status_json(other);
+        std::this_thread::sleep_for(300ms);  // the quota comes right after
     }
 };
+
+// Far longer than the sockets hold: its answer ends when it is read.
+class WrittenPiecesReadFilmTest : public WrittenPiecesNoRoomTest {
+protected:
+    int film_size() const override { return kPiece * 512; }
+
+    // A client that has read little of `url` while the other film ends.
+    void finish_another_with_a_reader(const std::string& url) {
+        const int reader = test::http_ask(url, "bytes=0-");
+        ASSERT_GE(reader, 0);
+        char byte;
+        ASSERT_EQ(::recv(reader, &byte, 1, 0), 1);
+        finish_another();
+        EXPECT_TRUE(row(id_));
+        ::close(reader);
+    }
+};
+
+TEST_F(WrittenPiecesReadFilmTest, AFilmBeingReadStaysInTheIndex) {
+    write_second_torrent();
+    add_and_choose(/*behind=*/-1);
+    ASSERT_TRUE(wait_for([&] { return whole() == std::set<FileIndex>{0}; }));
+    finish_another_with_a_reader(engine_->get_stream_url(id_, 0).value());
+}
+
+TEST_F(WrittenPiecesReadFilmTest, AFilmReadThroughAShareStaysInTheIndex) {
+    write_second_torrent();
+    add_and_choose(/*behind=*/-1);
+    ASSERT_TRUE(wait_for([&] { return whole() == std::set<FileIndex>{0}; }));
+    const auto share = engine_->open_share(id_, 0, "127.0.0.1", "127.0.0.1");
+    ASSERT_TRUE(share);
+    finish_another_with_a_reader(share.value().url);
+}
+
+TEST_F(WrittenPiecesNoRoomTest, AFilmHalfThereStaysWhenAnotherTorrentEndsItsOwn) {
+    write_second_torrent();
+    download_some();
+    finish_another();
+    EXPECT_TRUE(row(id_));
+}
+
+// Restored paused: libtorrent knows which files it wants, no reader chose.
+TEST_F(WrittenPiecesNoRoomTest, AFilmHalfThereBeforeARestartStaysToo) {
+    write_second_torrent();
+    download_some();
+    engine_.reset();
+    start_engine();
+    ASSERT_TRUE(row(id_));
+    finish_another();
+    EXPECT_TRUE(row(id_));
+}
+
+// Its files deleted, a torrent added again starts from nothing.
+TEST_F(WrittenPiecesNoRoomTest, AFilmDeletedAndAddedAgainIsNotReady) {
+    write_second_torrent();
+    add_and_choose(/*behind=*/-1);
+    ASSERT_TRUE(wait_for([&] { return whole() == std::set<FileIndex>{0}; }));
+    ASSERT_TRUE(engine_->remove_torrent(id_, /*delete_files=*/true));
+    EXPECT_FALSE(row(id_));
+    ASSERT_TRUE(wait_for([&] { return !fs::exists(dir_ / "engine" / kFolder / kFilm); }));
+
+    download_some();
+    EXPECT_FALSE(status().value("offline_ready", true));
+    finish_another();
+    EXPECT_TRUE(row(id_));
+}
+
+// Subtitles come with the video, wanted as much.
+class WrittenPiecesSubtitlesQuotaTest : public WrittenPiecesNoRoomTest {
+protected:
+    void SetUp() override {
+        other_name_ = "b.srt";
+        WrittenPiecesNoRoomTest::SetUp();
+    }
+};
+
+TEST_F(WrittenPiecesSubtitlesQuotaTest, TheSubtitlesComeBackWithTheirVideo) {
+    add_and_choose(/*behind=*/-1);
+    ASSERT_TRUE(wait_for([&] { return whole() == std::set<FileIndex>{0, 1}; }));
+    ASSERT_TRUE(engine_->set_wanted_files(id_, -1, -1));
+    OfflineCacheManager(cache_).enforce_quota();
+    ASSERT_TRUE(whole().empty());
+    ASSERT_TRUE(engine_->select_file(id_, 0));
+    EXPECT_TRUE(wait_for([&] { return whole() == std::set<FileIndex>{0, 1}; }, 3s));
+}
 
 TEST_F(WrittenPiecesSubtitlesQuotaTest, TheSubtitlesStayInTheIndexWithTheirVideo) {
     {

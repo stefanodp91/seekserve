@@ -34,8 +34,8 @@ void ss_engine_destroy(SeekServeEngine* engine);
 All fields are optional. Unknown fields are ignored.
 
 `ss_engine_create` returns `NULL` when the text is not a JSON object, or when `proxy_enabled`,
-`proxy_hostname`, `proxy_port`, `auth_token` or `enable_webtorrent` has the wrong type, or when a `proxy_…`
-key is there without `proxy_enabled`: an engine with the defaults in their place would reach the network
+`proxy_hostname`, `proxy_port`, `auth_token` or `enable_webtorrent` has the wrong type, or when a key
+that begins with `proxy` is there without `proxy_enabled`: an engine with the defaults in their place would reach the network
 without its proxy. Any other field of the wrong type keeps its default, as
 do those read after it, and costs none of these five.
 

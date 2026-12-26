@@ -37,14 +37,15 @@ public:
     void on_progress_update(const TorrentId& id, FileIndex fi, float progress);
     void on_file_completed(const TorrentId& id, FileIndex fi);
     void on_access(const TorrentId& id, FileIndex fi);
+    // The torrent's files are no longer on the disk: nor in the index.
+    void on_files_deleted(const TorrentId& id);
 
     std::vector<CacheEntry> list_cached() const;
     bool is_offline_ready(const TorrentId& id, FileIndex fi) const;
     // Takes the files left alone the longest out of the index until it is
-    // within max_storage_bytes; never those in `keep`, nor those in
-    // `keep_until_whole` that still download.
+    // within max_storage_bytes; never those in `keep`, which are in use.
     using Files = std::set<std::pair<TorrentId, FileIndex>>;
-    void enforce_quota(const Files& keep = {}, const Files& keep_until_whole = {});
+    void enforce_quota(const Files& keep = {});
     // Whether enforce_quota() can take anything away.
     bool has_quota() const { return config_.max_storage_bytes > 0; }
 

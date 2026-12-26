@@ -235,6 +235,21 @@ void OfflineCacheManager::on_access(const TorrentId& id, FileIndex fi) {
     sqlite3_finalize(stmt);
 }
 
+void OfflineCacheManager::on_files_deleted(const TorrentId& id) {
+    std::lock_guard lock(mu_);
+    if (!db_) return;
+
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, "DELETE FROM cache_entries WHERE torrent_id = ?;", -1, &stmt,
+                           nullptr) != SQLITE_OK) {
+        logger::error("OfflineCacheManager: prepare failed: {}", sqlite3_errmsg(db_));
+        return;
+    }
+    sqlite3_bind_text(stmt, 1, id.c_str(), static_cast<int>(id.size()), SQLITE_TRANSIENT);
+    sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+}
+
 std::vector<CacheEntry> OfflineCacheManager::list_cached() const {
     std::lock_guard lock(mu_);
     std::vector<CacheEntry> entries;
@@ -292,7 +307,7 @@ bool OfflineCacheManager::is_offline_ready(const TorrentId& id, FileIndex fi) co
     return ready;
 }
 
-void OfflineCacheManager::enforce_quota(const Files& keep, const Files& keep_until_whole) {
+void OfflineCacheManager::enforce_quota(const Files& keep) {
     std::lock_guard lock(mu_);
     if (!db_ || config_.max_storage_bytes <= 0) return;
 
@@ -314,8 +329,7 @@ void OfflineCacheManager::enforce_quota(const Files& keep, const Files& keep_unt
 
     // Evict LRU entries until under quota
     const char* lru_sql = R"(
-        SELECT torrent_id, file_index, CAST(file_size * progress AS INTEGER), offline_ready
-        FROM cache_entries
+        SELECT torrent_id, file_index, CAST(file_size * progress AS INTEGER) FROM cache_entries
         WHERE progress > 0 ORDER BY last_access ASC;
     )";
 
@@ -326,8 +340,7 @@ void OfflineCacheManager::enforce_quota(const Files& keep, const Files& keep_unt
         auto tid = std::string(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0)));
         auto fi = sqlite3_column_int(stmt, 1);
         auto size = sqlite3_column_int64(stmt, 2);
-        const bool whole = sqlite3_column_int(stmt, 3) != 0;
-        if (keep.count({tid, fi}) || (!whole && keep_until_whole.count({tid, fi}))) continue;
+        if (keep.count({tid, fi})) continue;
         to_delete.emplace_back(tid, fi);
         total -= size;
     }

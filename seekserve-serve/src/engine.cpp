@@ -521,7 +521,9 @@ Result<void> SeekServeEngine::remove_torrent(const TorrentId& id, bool delete_fi
         finished_files_.erase(id);
     }
     catalog_.remove(id);
-    return sessions_->remove_torrent(id, delete_files);
+    auto removed = sessions_->remove_torrent(id, delete_files);
+    if (removed && delete_files) cache_->on_files_deleted(id);
+    return removed;
 }
 
 Result<void> SeekServeEngine::pause_torrent(const TorrentId& id) {
@@ -1805,15 +1807,49 @@ void SeekServeEngine::index_wanted_again(const TorrentId& id, const lt::torrent_
 
 void SeekServeEngine::enforce_quota(const TorrentId& id, FileIndex finished) {
     if (!cache_->has_quota()) return;
-    // A torrent keeps its last choice after its files are whole: those of the
-    // others go like any file, or a film watched last week would never leave.
-    OfflineCacheManager::Files in_use{{id, finished}};
-    OfflineCacheManager::Files downloading;
+    auto in_use = files_being_read();
+    // A share is being opened, and that can take long: the next file to end
+    // brings the index within the quota.
+    if (!in_use) return;
+
+    in_use->insert({id, finished});
+    for (FileIndex fi : catalog_.files_to_download(id)) in_use->insert({id, fi});
+    // Of every torrent the files that still download, as libtorrent has them:
+    // a torrent restored has no choice in the catalog. A choice stays after its
+    // file is whole, or a film watched last week would never leave.
     for (const auto& torrent : sessions_->list_torrents()) {
-        auto& files = torrent == id ? in_use : downloading;
-        for (FileIndex fi : catalog_.files_to_download(torrent)) files.insert({torrent, fi});
+        const auto handle = sessions_->get_handle(torrent);
+        if (!handle.is_valid()) continue;
+        const auto files = catalog_.list_files(torrent);
+        if (!files) continue;
+        const auto priorities = handle.get_file_priorities();
+        const auto there = handle.file_progress(lt::torrent_handle::piece_granularity);
+        for (const auto& file : files.value()) {
+            const auto i = static_cast<std::size_t>(file.index);
+            if (i < priorities.size() && i < there.size() &&
+                priorities[i] != lt::dont_download && there[i] < file.size) {
+                in_use->insert({torrent, file.index});
+            }
+        }
     }
-    cache_->enforce_quota(in_use, downloading);
+    cache_->enforce_quota(*in_use);
+}
+
+std::optional<OfflineCacheManager::Files> SeekServeEngine::files_being_read() {
+    std::unique_lock lock(shares_mu_, std::try_to_lock);
+    if (!lock) return std::nullopt;
+    OfflineCacheManager::Files files;
+    for (const auto& [share_id, share] : shares_) {
+        if (share.server->has_reader(share_id, 0)) files.insert({share.torrent, share.file});
+    }
+    lock.unlock();
+    if (!http_server_) return files;
+    for (const auto& entry : cache_->list_cached()) {
+        if (http_server_->has_reader(entry.torrent_id, entry.file_index)) {
+            files.insert({entry.torrent_id, entry.file_index});
+        }
+    }
+    return files;
 }
 
 void SeekServeEngine::save_resume_answer(const lt::torrent_handle& handle, const TorrentId& id,

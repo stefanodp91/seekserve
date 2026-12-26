@@ -66,6 +66,9 @@ public:
     // the app's debug log (app BUG-238, DEC-660).
     std::int64_t requests(const TorrentId& id, FileIndex fi) const;
 
+    // Whether a client that asked for the bytes of a stream is still connected.
+    bool has_reader(const TorrentId& id, FileIndex fi) const;
+
 private:
     struct SourceEntry {
         std::shared_ptr<StreamSource> source;

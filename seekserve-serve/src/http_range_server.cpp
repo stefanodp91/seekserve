@@ -12,6 +12,7 @@
 
 #include "seekserve/logger.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <functional>
@@ -330,6 +331,13 @@ std::int64_t HttpRangeServer::requests(const TorrentId& id, FileIndex fi) const 
     std::lock_guard lock(requests_mu_);
     auto it = requests_.find(id + "/" + std::to_string(fi));
     return it == requests_.end() ? 0 : it->second;
+}
+
+bool HttpRangeServer::has_reader(const TorrentId& id, FileIndex fi) const {
+    const auto key = id + "/" + std::to_string(fi);
+    std::lock_guard lock(connections_->mu);
+    return std::any_of(connections_->readers.begin(), connections_->readers.end(),
+                       [&](const auto& reader) { return reader.second.key == key; });
 }
 
 bool HttpRangeServer::report_if_owner(const std::string& key, std::uint64_t reader,

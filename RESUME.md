@@ -7,7 +7,7 @@ register, roadmap) lives in the app repository, `obsidian-eclipse`, in
 ## The state on 2026-12-26
 
 `dev` holds the whole of 0.6.0 (pull request 1, up to `354421f`), the engine fixes made here up to `4562fad`, and those
-of the reviews of these and of the merge (app #596 to #600: see the changelog; what came after `5c83f89` has not been
+of the reviews of these and of the merge (app #596 to #600: see the changelog; what came after `fa187e1` has not been
 read by anyone else yet). Not published: `origin/dev` is `30ac539`, which the app pins. **The app cannot move to it yet**: it
 uses `controlsBuilder`, `SsPlayerControls` and `subtitleFileNames`, which the player of 0.6.0 does not have (app #586,
 the owner's choice).

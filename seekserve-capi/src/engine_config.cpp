@@ -1,5 +1,7 @@
 #include "engine_config.hpp"
 
+#include <strings.h>
+
 #include <chrono>
 #include <cstdint>
 #include <exception>
@@ -24,12 +26,12 @@ std::optional<json> object_in(const char* text) {
     return j;
 }
 
-// Any key of the proxy, a misspelt one too, without the one that says whether
-// it is wanted.
+// Any key that begins with "proxy", "proxyEnabled" too, without the one that
+// says whether it is wanted.
 bool proxy_half_said(const json& j) {
     if (j.contains("proxy_enabled")) return false;
     for (const auto& item : j.items()) {
-        if (item.key().rfind("proxy_", 0) == 0) return true;
+        if (::strncasecmp(item.key().c_str(), "proxy", 5) == 0) return true;
     }
     return false;
 }

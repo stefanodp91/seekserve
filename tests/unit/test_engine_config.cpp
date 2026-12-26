@@ -53,7 +53,9 @@ TEST(EngineConfig, WithoutAReadableProxyOrTokenThereIsNoEngine) {
 // A proxy half said was wanted: on or off, it has to be said.
 TEST(EngineConfig, AProxyNotSwitchedOnNorOffIsNoEngine) {
     for (const char* half : {R"({"proxy_hostname":"127.0.0.1","proxy_port":9})",
-                             R"({"proxy_port":9})", R"({"proxy_enable":true})"}) {
+                             R"({"proxy_port":9})", R"({"proxy_enable":true})",
+                             R"({"proxyEnabled":true,"proxyPort":9})", R"({"Proxy_enabled":true})",
+                             R"({"proxy":{"enabled":true}})"}) {
         EXPECT_FALSE(engine_config(half)) << half;
     }
     const auto off = engine_config(R"({"proxy_enabled":false,"proxy_port":9})");

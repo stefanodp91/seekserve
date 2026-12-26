@@ -14,9 +14,9 @@
 
 namespace seekserve::test {
 
-// GET with a Range on a stream URL (http://127.0.0.1:PORT/...); the whole
-// answer, status line and headers first.
-inline std::string http_get(const std::string& url, const std::string& range) {
+// A connection that has sent a GET with a Range on a stream URL
+// (http://127.0.0.1:PORT/...), for the caller to close; -1 when refused.
+inline int http_ask(const std::string& url, const std::string& range) {
     auto rest = url.substr(std::string("http://127.0.0.1:").size());
     auto slash = rest.find('/');
     int port = std::stoi(rest.substr(0, slash));
@@ -28,11 +28,18 @@ inline std::string http_get(const std::string& url, const std::string& range) {
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
         ::close(fd);
-        return "";
+        return -1;
     }
     std::string req = "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nRange: " + range +
                       "\r\nConnection: close\r\n\r\n";
     ::send(fd, req.data(), req.size(), 0);
+    return fd;
+}
+
+// The whole answer, status line and headers first.
+inline std::string http_get(const std::string& url, const std::string& range) {
+    const int fd = http_ask(url, range);
+    if (fd < 0) return "";
     std::string out;
     char buf[65536];
     ssize_t n;

@@ -113,8 +113,8 @@ typedef void (*ss_event_callback_t)(const char* event_json, void* user_data);
 //
 // NULL when the engine cannot be made, and when config_json is not a JSON
 // object, when "proxy_enabled", "proxy_hostname", "proxy_port", "auth_token" or
-// "enable_webtorrent" has the wrong type, or when there is a "proxy_…" key but
-// not "proxy_enabled": with the defaults in their place the engine would reach
+// "enable_webtorrent" has the wrong type, or when a key begins with "proxy" but
+// there is no "proxy_enabled": with the defaults in their place the engine would reach
 // the network without its proxy. A NULL or empty config_json is the defaults,
 // which have no proxy.
 __attribute__((visibility("default")))

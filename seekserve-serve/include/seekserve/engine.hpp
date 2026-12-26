@@ -328,6 +328,9 @@ private:
     void index_again(const TorrentId& id, FileIndex file);
     void index_wanted_again(const TorrentId& id, const lt::torrent_handle& handle);
     void enforce_quota(const TorrentId& id, FileIndex finished);
+    // Those with a client connected, here or through a share. Nothing while a
+    // share is being opened.
+    std::optional<OfflineCacheManager::Files> files_being_read();
     // Writes an answer in the torrent's row, unless the torrent was removed or
     // the answer counts pieces that may not be written: a whole torrent's has
     // them all, and the flush that settles them asks again (app #585).

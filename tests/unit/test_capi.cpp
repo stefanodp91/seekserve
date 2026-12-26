@@ -602,6 +602,19 @@ TEST_F(CApiTest, PauseAndStartTorrentOutsideQueue) {
     ss_engine_destroy(engine);
 }
 
+// What it takes is ProxyConfig's test; here, that the refusal is told.
+TEST_F(CApiTest, AProxyNotSaidIsAnError) {
+    auto config = make_config(
+        R"("proxy_enabled":true,"proxy_hostname":"127.0.0.1","proxy_port":0)");
+    SeekServeEngine* engine = ss_engine_create(config.c_str());
+    ASSERT_NE(engine, nullptr);
+    for (const char* vague : {static_cast<const char*>(nullptr), "", "[]", R"({"port":9})"}) {
+        EXPECT_EQ(ss_set_proxy(engine, vague), SS_ERR_INVALID_ARG) << (vague ? vague : "NULL");
+    }
+    EXPECT_EQ(ss_set_proxy(engine, R"({"enabled":true,"hostname":"127.0.0.1","port":0})"), SS_OK);
+    ss_engine_destroy(engine);
+}
+
 // Removed and added again in the same session, a torrent gets its files
 // again (app BUG-68): the guard against late alerts of the removed torrent
 // skipped the new one's alerts too. No network: proxy on port 0, and the

@@ -544,7 +544,7 @@ The engine wires control operations to the same selection, persistence and event
 
 ## Configuration
 
-Pass a JSON object to `ss_engine_create`. The [Dart model](../flutter_seekserve/lib/src/models/seekserve_config.dart) serializes only the non-null subset it exposes. The [C parser](../seekserve-capi/src/engine_config.cpp) ignores unknown fields and logs parsing errors. Validate values and types before construction. A malformed field can prevent subsequent settings from being applied. An unreadable configuration, or a proxy or token key of the wrong type, gives no engine (`NULL`).
+Pass a JSON object to `ss_engine_create`. The [Dart model](../flutter_seekserve/lib/src/models/seekserve_config.dart) serializes only the non-null subset it exposes. The [C parser](../seekserve-capi/src/engine_config.cpp) ignores unknown fields and logs parsing errors. Validate values and types before construction. A malformed field can prevent subsequent settings from being applied. An unreadable configuration, a proxy, token or `enable_webtorrent` key of the wrong type, or a key that begins with `proxy` without `proxy_enabled` gives no engine (`NULL`; in Dart an exception, also for `proxyHostname` or `proxyPort` without `proxyEnabled`).
 
 This example isolates a **local test** using a private download directory, a fresh database and a SOCKS5 proxy on a closed loopback port. Replace the paths and demonstration token for your run. It deliberately prevents peer downloads.
 
