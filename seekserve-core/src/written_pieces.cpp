@@ -27,6 +27,11 @@ bool WrittenPieces::has(PieceIndex piece) const {
            pieces_[static_cast<std::size_t>(piece)] == State::written;
 }
 
+bool WrittenPieces::any_waits() const {
+    std::lock_guard lock(mu_);
+    return std::find(pieces_.begin(), pieces_.end(), State::verified) != pieces_.end();
+}
+
 void WrittenPieces::move_all(State from, State to) {
     std::lock_guard lock(mu_);
     std::replace(pieces_.begin(), pieces_.end(), from, to);

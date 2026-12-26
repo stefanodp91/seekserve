@@ -32,6 +32,10 @@
 - A piece shared by two files always comes through libtorrent: its bytes may be in the part file, not in the file.
 - `share_subtitles` waits, up to the read timeout, for bytes that are there but come through libtorrent: it is asked
   once, and an answer too early sent an MP4 to the TV with the wrong type. It does not wait for missing pieces.
+- The resume data saved when a file is finished lacked the pieces still being written, or counted them when the whole
+  torrent was there. Ended before the next save (`resume_save_interval`), the engine started again with the file not
+  whole or, after a kill, with wrong bytes; the alerts taken at once (app #578) made the first more likely. They are
+  saved once the pieces are written, and the engine that closes waits for that, within `resume_flush_timeout` (app #585).
 - New tests, `seekserve-disk-tests`, with a write held back in libtorrent's own storage.
 
 ### Fixed — What is saved before the files are looked at keeps the pieces (app #578)

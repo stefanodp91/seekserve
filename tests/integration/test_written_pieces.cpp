@@ -23,6 +23,7 @@
 #include <libtorrent/create_torrent.hpp>
 #include <libtorrent/hex.hpp>
 #include <libtorrent/load_torrent.hpp>
+#include <libtorrent/read_resume_data.hpp>
 #include <libtorrent/session.hpp>
 #include <libtorrent/session_params.hpp>
 #include <libtorrent/settings_pack.hpp>
@@ -112,11 +113,13 @@ protected:
         SeekServeEngine::Config config;
         config.session.save_path = (dir_ / "engine").string();
         config.session.enable_webtorrent = false;
+        config.session.resume_data = true;
         config.session.proxy.enabled = true;
         config.session.proxy.hostname = "127.0.0.1";
         config.session.proxy.port = proxy_.port();
         config.cache.db_path = (dir_ / "cache.db").string();
         config.auth_token = "tok";
+        cache_ = config.cache;
         engine_ = std::make_unique<SeekServeEngine>(config);
         ASSERT_TRUE(engine_->start_server(0));
     }
@@ -160,6 +163,19 @@ protected:
                              "bytes=" + std::to_string(from) + "-" + std::to_string(from + kPiece - 1));
     }
 
+    // How many pieces of the film the resume data in the database say are
+    // there: some of the other file may come before the files are chosen.
+    int saved_pieces() {
+        lt::error_code ec;
+        const auto saved =
+            lt::read_resume_data(OfflineCacheManager(cache_).load_resume_data(id_), ec);
+        int count = 0;
+        for (int p = 0; !ec && p < std::min(kFilePieces, saved.have_pieces.size()); ++p) {
+            if (saved.have_pieces[lt::piece_index_t{p}]) ++count;
+        }
+        return count;
+    }
+
     std::string right(int piece) const {
         return film_.substr(static_cast<std::size_t>(piece) * kPiece, kPiece);
     }
@@ -194,6 +210,7 @@ protected:
     std::shared_ptr<lt::torrent_info const> ti_;
     std::unique_ptr<lt::session> seeder_;
     LoopbackSocks5 proxy_;
+    CacheConfig cache_;
     std::unique_ptr<SeekServeEngine> engine_;
     TorrentId id_;
 };
@@ -257,6 +274,37 @@ TEST_F(WrittenPiecesTest, AShareIsKnownWhileItsFileIsWritten) {
     state.wait_for(500ms);
     write.let_go();
     EXPECT_EQ(state.get(), SubtitleShareState::unsupported);
+}
+
+// libtorrent saves only the pieces that are written: closed on a file just
+// finished, the engine waits for them, or the film starts again at 87 %.
+TEST_F(WrittenPiecesTest, TheEngineClosedOnAFileJustFinishedKeepsAllItsPieces) {
+    HeldWrite write(kHeldPiece);
+    download_with_a_held_write(write, /*behind=*/-1);
+    auto closing = std::async(std::launch::async, [&] { engine_.reset(); });
+    closing.wait_for(500ms);
+    write.let_go();
+    closing.get();
+
+    EXPECT_EQ(saved_pieces(), kFilePieces);
+}
+
+// With no save every now and then (resume_save_interval): the flush saves it.
+TEST_F(WrittenPiecesTest, AFinishedFileIsSavedWholeWhileTheEngineRuns) {
+    HeldWrite write(kHeldPiece);
+    download_with_a_held_write(write, /*behind=*/-1);
+    write.let_go();
+    EXPECT_TRUE(wait_for([&] { return saved_pieces() == kFilePieces; }, 3s)) << saved_pieces();
+}
+
+// A process killed there must not start again with a piece it does not have.
+TEST_F(WrittenPiecesTest, APieceNotWrittenYetIsNotSavedAsThere) {
+    HeldWrite write(kHeldPiece);
+    download_with_a_held_write(write, /*behind=*/1);
+    std::this_thread::sleep_for(300ms);
+    EXPECT_LT(saved_pieces(), kFilePieces);
+    write.let_go();
+    EXPECT_TRUE(wait_for([&] { return saved_pieces() == kFilePieces; }, 3s)) << saved_pieces();
 }
 
 }  // namespace

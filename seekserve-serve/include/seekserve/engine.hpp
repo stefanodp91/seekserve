@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <string>
@@ -322,6 +323,8 @@ private:
     // The pieces of a torrent known to be in its files (app #582). By handle:
     // a torrent removed and added again is another one.
     std::shared_ptr<WrittenPieces> written_of(const lt::torrent_handle& handle);
+    // Whether pieces of the torrent may still have to be written.
+    bool any_waits(const lt::torrent_handle& handle);
     // Nothing for a torrent with no such pieces: libtorrent still flushes one
     // already removed.
     void tell_written(const lt::torrent_handle& handle, void (WrittenPieces::*what)());
@@ -330,6 +333,9 @@ private:
     // Asks for every torrent and waits for the answers, up to
     // SessionConfig::resume_flush_timeout.
     void flush_resume_data();
+    // Until the pieces already verified are written, `until` at the latest:
+    // libtorrent saves only the written ones as there.
+    void wait_for_writes(std::chrono::steady_clock::time_point until);
 
     Config config_;
     net::io_context ioc_;

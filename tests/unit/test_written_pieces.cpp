@@ -62,5 +62,17 @@ TEST(WrittenPiecesTest, FilesCheckedAgainStartFromNothing) {
     EXPECT_FALSE(pieces.has(1));
 }
 
+TEST(WrittenPiecesTest, APieceWaitsFromItsHashToTheFlushOrTheError) {
+    WrittenPieces pieces;
+    EXPECT_FALSE(pieces.any_waits());
+    pieces.on_verified(3);
+    EXPECT_TRUE(pieces.any_waits());
+    pieces.on_flushed();
+    EXPECT_FALSE(pieces.any_waits());
+    pieces.on_verified(4);
+    pieces.on_file_error();
+    EXPECT_FALSE(pieces.any_waits()) << "no flush will tell of it";
+}
+
 }  // namespace
 }  // namespace seekserve
