@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.6.0 · 2026-12-26
+
+### Streaming and recovery
+
+- Prioritize the selected file on the first request. Connect known peers as soon as file demand starts and retain the useful seeder through selection.
+- Bound work queued ahead of an urgent block, reuse verified partial data across file changes and retain flushed pieces on shutdown.
+- Keep requests for neighboring pieces within their priority group. A background file can no longer take over a contiguous request for the active episode.
+- Defer file completion until pending writes finish. A stream opened during a write reads the verified piece from libtorrent instead of a stale file.
+- Save the latest queued file priorities when a shutdown flush overlaps a file switch.
+- Ignore late announce requests after torrent removal, avoiding a long wait during shutdown.
+- Wake blocked HTTP readers on piece completion. Cover interruption, reconnection, exact decoder seeks, corrupt input and reader replacement in [repeatable loopback tests](docs/benchmarks/recovery.md).
+
+### Flutter and native media
+
+- Replace the old controls with one touch-first player in both apps. The timeline supports fine seeking, and the host can change the accent through `SsThemeData.primary`.
+- Size embedded and app-provided text in one Flutter layer. The subtitle sheet previews 75–200% in 5% steps. Use [`subtitleScale`](docs/ADOPTION.md#subtitle-rendering) for a shared viewer preference. The reference app stores it across restarts.
+- Use the [native media fork](external/media_kit/) from the same revision as the UI. **Migration is required** for apps that resolve hosted packages with the same names. See the [consumer guide](docs/benchmarks/consumers.md#git-integration).
+- Ship a smaller Android mpv build with FFmpeg and a matched JNI helper. The Android media fork targets API 28 and later.
+- Release pending native event buffers during shutdown, preserve complete v2 torrent identifiers and separate decoder lifetime from Flutter surface lifetime.
+- Expose the engine's next-file prefetch in Dart through `startupFocusBytes`, `fetchEndsAhead`, `endsAheadFile` and `endsAheadLeft`. See [how to enable preparation](docs/ADOPTION.md#prepare-an-episode-from-dart).
+
+### Verification
+
+- Add a [headless Android lab](tests/android_visible/README.md) with frame-coded synthetic media, release-mode gesture timings and repeated open, seek and dispose checks.
+- Add reproducible toolchain checks, a [C++ performance guide](docs/OTTIMIZZAZIONI-CPP.md) and [before-and-after results](README.md#streaming-performance).
+
+## 0.5.7 - 2026-12-25
+
+### Changed — The Android library holds only what the engine uses
+
+- **3.36 MB on arm64, from 15.9**: `SEEKSERVE_SLIM`, on in `scripts/build-android.sh`. BoringSSL in place of OpenSSL on
+  every platform. The same bytes from any machine, but for the build id. See the README.
+
+### Changed — libtorrent at 25 December 2026
+
+- **libtorrent from `f842b09db` to `59b9c607b`** of `RC_2_1`: twenty commits, security fixes and fixes of connections
+  through a proxy among them. Update for them. No default changed. `patches/libtorrent/0004` also leaves out a new
+  question about the HTTP proxy.
+
+### Fixed
+
+- **The start and the end of the next file could be forgotten**: libtorrent gave the pieces their files' priorities when
+  the disk had answered, over what was asked in between (`patches/libtorrent/0005`). The same kept the priorities of the
+  start of a stream from being taken back.
+- **The servers start again after a stop**, with the streams of the files selected before. The ports were open and
+  nobody answered.
+- **A file selected before `ss_start_server` is served.** It answered 404.
+- **The engine can be destroyed while the control API answers.** A connection's thread could outlive what it used, a
+  crash.
+- **The control API refuses a body it cannot use** (`[]`, a `uri` that is no string) with a 400. It ended the process.
+- **The control API goes through the engine**: a torrent added there is saved and one removed is forgotten, a file
+  selected there has its stream.
+- **The resume data of a torrent just added are kept**: they could come before the torrent's row in the database and
+  were dropped, and a torrent closed soon after came back from its URI alone.
+- **`max_storage_bytes` is applied** to the index of the offline cache. It counts what is downloaded and deletes no file.
+
 ## 0.5.6 - 2026-12-22
 
 ### Changed — libtorrent brought up to date

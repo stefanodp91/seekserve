@@ -12,7 +12,6 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -23,12 +22,13 @@
 #include <vector>
 
 #include <libtorrent/add_torrent_params.hpp>
-#include <libtorrent/alert_types.hpp>
 #include <libtorrent/create_torrent.hpp>
 #include <libtorrent/download_priority.hpp>
+#include <libtorrent/extensions.hpp>
 #include <libtorrent/file_storage.hpp>
 #include <libtorrent/hex.hpp>
 #include <libtorrent/load_torrent.hpp>
+#include <libtorrent/peer_request.hpp>
 #include <libtorrent/read_resume_data.hpp>
 #include <libtorrent/session.hpp>
 #include <libtorrent/session_params.hpp>
@@ -44,6 +44,9 @@
 
 #include "http_range_client.hpp"
 #include "loopback_socks5.hpp"
+#ifdef SEEKSERVE_PENDING_WRITE_TEST
+#include "pending_write.hpp"
+#endif
 
 namespace seekserve {
 namespace {
@@ -196,12 +199,16 @@ protected:
                 .write(data.data(), static_cast<std::streamsize>(data.size()));
         }
 
+        make_torrent(kPiece);
+    }
+
+    void make_torrent(int piece_length) {
         // v1 only: a v2 torrent pads every file to a piece boundary, and no
         // piece would belong to two files. Sorted, so the order is kPack's.
         auto files = lt::list_files((dir_ / "seed" / kFolder).string());
         std::sort(files.begin(), files.end(),
                   [](const auto& a, const auto& b) { return a.filename < b.filename; });
-        lt::create_torrent ct(std::move(files), kPiece, lt::create_torrent::v1_only);
+        lt::create_torrent ct(std::move(files), piece_length, lt::create_torrent::v1_only);
         lt::set_piece_hashes(ct, (dir_ / "seed").string());
         torrent_file_ = ct.generate_buf();
         ti_ = lt::load_torrent_buffer(torrent_file_).ti;
@@ -303,6 +310,169 @@ protected:
     std::vector<char> torrent_file_;
 };
 
+#ifdef SEEKSERVE_PENDING_WRITE_TEST
+// These cases link a test copy of the mmap backend. Piece 288 (or 36
+// with larger pieces) overlaps the ends of E02 and the start of E03.
+class DelayedWrite : public MultiFileTorrent {
+protected:
+    enum class Scenario { switch_to_background, all_files, active_reader, disk_full };
+
+    void keep_background_active() {
+        // Keep another file downloading while the player reads a
+        // multi-block piece. Completing the torrent releases files.
+        const auto data = content_of(12 * 1024 * 1024 + 99, 4);
+        std::ofstream((dir_ / "seed" / kFolder / kE03).string(), std::ios::binary)
+            .write(data.data(), static_cast<std::streamsize>(data.size()));
+        make_torrent(8 * kPiece);
+    }
+
+    void check(Scenario scenario) {
+        const bool active = scenario == Scenario::active_reader || scenario == Scenario::disk_full;
+        const int length = active ? 8 * kPiece : kPiece;
+        if (active) keep_background_active();
+
+        LoopbackSocks5 proxy;
+        ASSERT_NE(proxy.port(), 0);
+        proxy.limit_download(kTrickle);
+        auto seeder = start_seeder();
+        SeekServeEngine engine(engine_config(proxy.port()));
+        ASSERT_TRUE(engine.start_server());
+        CompletedFiles completed(engine);
+        const auto reference = seeded(kE02);
+        const auto offset = size_of(kE01) + size_of(kE01Subtitles) + size_of(kE02) - 1;
+        test::PendingWrite write(offset / length);
+        const TorrentId id = add(engine, *seeder);
+        const FileIndex e01 = index_of(engine, id, kE01);
+        const FileIndex e02 = index_of(engine, id, kE02);
+        const FileIndex e03 = index_of(engine, id, kE03);
+        ASSERT_GE(e01, 0);
+        ASSERT_GE(e02, 0);
+        ASSERT_GE(e03, 0);
+        if (active) {
+            ASSERT_TRUE(engine.set_wanted_files(id, e02, e03));
+        } else if (scenario == Scenario::switch_to_background) {
+            ASSERT_TRUE(engine.set_wanted_files(id, e01, e02));
+        }
+        proxy.limit_download(active ? 4 * 1024 * 1024 : 0);
+        ASSERT_TRUE(wait_for([&] {
+            if (!write.blocked()) return false;
+            const auto status = status_of(engine, id);
+            if (active) return whole(wanted_file(status, e02));
+            return status.value("progress", 0.0) >= 1.0 && completed.has(e01);
+        })) << engine.get_status_json(id);
+        if (!active) ASSERT_TRUE(engine.set_wanted_files(id, e02, -1));
+
+        const auto last = reference.size() - 1;
+        const auto first = last + 1 - 4096;
+        const auto range = "bytes=" + std::to_string(first) + "-" + std::to_string(last);
+        auto check_tail = [&] {
+            auto url = engine.get_stream_url(id, e02);
+            ASSERT_TRUE(url);
+            const auto reply = test::http_get(url.value(), range);
+            ASSERT_EQ(reply.substr(0, 12), "HTTP/1.1 206");
+            auto body = reply.find("\r\n\r\n");
+            ASSERT_NE(body, std::string::npos);
+            EXPECT_TRUE(reply.substr(body + 4) == reference.substr(first));
+        };
+        // A player can read the verified data from the store buffer
+        // immediately, before the physical file is usable.
+        check_tail();
+        EXPECT_TRUE(write.blocked());
+        EXPECT_FALSE(completed.has(e02));
+        const auto during = status_of(engine, id);
+        EXPECT_FALSE(during.at("offline_ready").get<bool>());
+        EXPECT_GT(during.at("piece_reads").get<int>(), 0);
+        EXPECT_EQ(during.at("disk_reads"), 0);
+        EXPECT_TRUE(downloaded(kE02) != reference);
+
+        if (scenario == Scenario::disk_full) {
+            // Queue two changes before the stalled write returns ENOSPC.
+            // E03 must leave the set, and E02 must stay unavailable offline.
+            ASSERT_TRUE(engine.set_wanted_files(id, e01, e02));
+            ASSERT_TRUE(engine.set_wanted_files(id, e02, -1));
+            ASSERT_TRUE(wanted_file(status_of(engine, id), e03).is_object());
+            ASSERT_TRUE(write.fail_with_no_space());
+            ASSERT_TRUE(wait_for([&] { return wanted_file(status_of(engine, id), e03).is_null(); }))
+                << engine.get_status_json(id);
+            const auto failed = status_of(engine, id);
+            EXPECT_EQ(failed.at("selected_file"), e02);
+            EXPECT_FALSE(completed.has(e02));
+            EXPECT_FALSE(failed.at("offline_ready").get<bool>());
+            EXPECT_TRUE(downloaded(kE02) != reference);
+            return;
+        }
+
+        write.release();
+        ASSERT_TRUE(wait_for([&] { return completed.has(e02); })) << engine.get_status_json(id);
+        EXPECT_TRUE(status_of(engine, id).at("offline_ready").get<bool>());
+        EXPECT_TRUE(downloaded(kE02) == reference);
+        ASSERT_TRUE(engine.set_wanted_files(id, e01, -1));
+        ASSERT_TRUE(engine.set_wanted_files(id, e02, -1));
+        check_tail();
+        const auto after = status_of(engine, id);
+        EXPECT_EQ(after.at("piece_reads"), 0);
+        EXPECT_GT(after.at("disk_reads").get<int>(), 0);
+    }
+};
+
+TEST_F(DelayedWrite, SwitchingFilesReadsVerifiedBytesBeforeOfflineReady) {
+    check(Scenario::switch_to_background);
+}
+
+TEST_F(DelayedWrite, ASeedRetainsItsOutstandingWrites) {
+    check(Scenario::all_files);
+}
+
+TEST_F(DelayedWrite, OtherBlocksCanStillBeReadWhileTheFileCompletes) {
+    check(Scenario::active_reader);
+}
+
+TEST_F(DelayedWrite, AFullDiskLeavesTheFileIncompleteAndAppliesTheLastSelection) {
+    check(Scenario::disk_full);
+}
+
+TEST_F(DelayedWrite, ShutdownStoresTheLastOfTwoQueuedFileSelections) {
+    keep_background_active();
+    LoopbackSocks5 proxy;
+    ASSERT_NE(proxy.port(), 0);
+    proxy.limit_download(kTrickle);
+    auto seeder = start_seeder();
+    auto config = engine_config(proxy.port());
+    config.session.resume_data = true;
+    const auto offset = size_of(kE01) + size_of(kE01Subtitles) + size_of(kE02) - 1;
+    test::PendingWrite write(offset / (8 * kPiece));
+    TorrentId id;
+    {
+        SeekServeEngine engine(config);
+        id = add(engine, *seeder);
+        const auto e01 = index_of(engine, id, kE01);
+        const auto e02 = index_of(engine, id, kE02);
+        const auto e03 = index_of(engine, id, kE03);
+        ASSERT_TRUE(engine.set_wanted_files(id, e02, e03));
+        proxy.limit_download(4 * 1024 * 1024);
+        ASSERT_TRUE(wait_for([&] {
+            return write.blocked() && whole(wanted_file(status_of(engine, id), e02));
+        })) << engine.get_status_json(id);
+        ASSERT_TRUE(engine.set_wanted_files(id, e01, e02));
+        ASSERT_TRUE(engine.set_wanted_files(id, e02, -1));
+        ASSERT_TRUE(wanted_file(status_of(engine, id), e03).is_object());
+        // The outstanding priority job can only finish once shutdown
+        // queues its disk flush. Its callback will post the next selection.
+        write.release_after_flush();
+    }
+    ASSERT_TRUE(write.saw_flush());
+    OfflineCacheManager reader(config.cache);
+    const auto saved = reader.load_resume_data(id);
+    ASSERT_FALSE(saved.empty());
+    lt::error_code ec;
+    const auto params = lt::read_resume_data(saved, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    const std::vector<lt::download_priority_t> expected{
+        lt::dont_download, lt::default_priority, lt::default_priority, lt::dont_download};
+    EXPECT_EQ(params.file_priorities, expected);
+}
+#endif
+
 TEST_F(MultiFileTorrent, EachFileSharesAPieceWithTheNext) {
     const auto& layout = ti_->layout();
     ASSERT_EQ(layout.num_files(), static_cast<int>(std::size(kPack)));
@@ -352,6 +522,41 @@ TEST_F(MultiFileTorrent, ASelectedFileDownloadsAloneWithTheSubtitles) {
     EXPECT_FALSE(completed.has(e03));
     EXPECT_NE(downloaded(kE02), seeded(kE02));
     EXPECT_NE(downloaded(kE03), seeded(kE03));
+}
+
+// Nothing applied max_storage_bytes: the oldest entries leave the cache when
+// a file completes. The files stay on the disk.
+TEST_F(MultiFileTorrent, TheQuotaOfTheCacheIsApplied) {
+    LoopbackSocks5 proxy;
+    ASSERT_NE(proxy.port(), 0);
+    proxy.limit_download(kTrickle);
+    auto seeder = start_seeder();
+    auto config = engine_config(proxy.port());
+    config.session.close_redundant_connections = false;
+    config.cache.max_storage_bytes = 600 * 1024;  // either episode, not both
+    SeekServeEngine engine(config);
+    CompletedFiles completed(engine);
+
+    const TorrentId id = add(engine, *seeder);
+    const FileIndex e01 = index_of(engine, id, kE01);
+    const FileIndex e03 = index_of(engine, id, kE03);
+    ASSERT_GE(e01, 0);
+    ASSERT_GE(e03, 0);
+
+    ASSERT_TRUE(engine.select_file(id, e01));
+    proxy.limit_download(0);
+    ASSERT_TRUE(wait_for([&] { return completed.has(e01) && finished(engine, id); }))
+        << engine.get_status_json(id);
+    OfflineCacheManager cache(config.cache);
+    EXPECT_TRUE(cache.is_offline_ready(id, e01));
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));  // the cache counts seconds
+    ASSERT_TRUE(engine.select_file(id, e03));
+    ASSERT_TRUE(wait_for([&] { return completed.has(e03); }, std::chrono::seconds(60)))
+        << engine.get_status_json(id);
+    EXPECT_FALSE(cache.is_offline_ready(id, e01));
+    EXPECT_TRUE(cache.is_offline_ready(id, e03));
+    EXPECT_EQ(downloaded(kE01), seeded(kE01));
 }
 
 // The status says, for each file the torrent wants, how big it is, how much
@@ -1324,9 +1529,42 @@ TEST_F(MultiFileTorrent, WhenThePlayerLeavesWhatItAskedForIsCancelled) {
     ASSERT_NE(proxy.port(), 0);
     proxy.limit_download(kTrickle);
     auto seeder = start_seeder();
-    lt::settings_pack log;
-    log.set_int(lt::settings_pack::alert_mask, lt::alert_category::peer_log);
-    seeder->apply_settings(log);
+    // Hold one real request at the seeder so it stays cancellable even at a
+    // block boundary. libtorrent cannot cancel a block already being received.
+    struct HoldBlock final : lt::peer_plugin {
+        int first = 0;
+        int last = 0;
+        lt::peer_request block{};
+        std::atomic<bool> armed{false};
+        std::atomic<bool> held{false};
+        std::atomic<bool> cancelled{false};
+
+        bool on_request(const lt::peer_request& r) override {
+            if (!armed || held || static_cast<int>(r.piece) < first ||
+                static_cast<int>(r.piece) > last) return false;
+            block = r;
+            held = true;
+            return true;
+        }
+
+        bool on_cancel(const lt::peer_request& r) override {
+            if (!held || !(block == r)) return false;
+            cancelled = true;
+            return true;
+        }
+    };
+    struct SeederExtension final : lt::torrent_plugin {
+        std::shared_ptr<HoldBlock> probe = std::make_shared<HoldBlock>();
+        std::shared_ptr<lt::peer_plugin> new_connection(const lt::peer_connection_handle&) override {
+            return probe;
+        }
+    };
+    auto extension = std::make_shared<SeederExtension>();
+    auto torrents = seeder->get_torrents();
+    ASSERT_EQ(torrents.size(), 1u);
+    torrents.front().add_extension([extension](const lt::torrent_handle&, lt::client_data_t) {
+        return extension;
+    });
     auto config = engine_config(proxy.port());
     config.session.close_redundant_connections = false;
     // Deadlines far ahead of what the trickle brings, as in the test above.
@@ -1354,43 +1592,20 @@ TEST_F(MultiFileTorrent, WhenThePlayerLeavesWhatItAskedForIsCancelled) {
     ASSERT_TRUE(wait_for([&] { return status_of(engine, id).value("active_deadlines", 0) >= 90; }))
         << engine.get_status_json(id);
 
-    // The cancels of the pieces of the reader's file the seeder got since
-    // the last call.
-    std::vector<lt::alert*> alerts;
-    auto cancels = [&] {
-        int count = 0;
-        seeder->pop_alerts(&alerts);
-        for (lt::alert* a : alerts) {
-            auto* entry = lt::alert_cast<lt::peer_log_alert>(a);
-            if (!entry || entry->direction != lt::peer_log_alert::incoming_message ||
-                entry->event_type != lt::peer_log_alert::cancel) {
-                continue;
-            }
-            int piece = -1;
-            if (std::sscanf(entry->log_message(), "piece: %d", &piece) == 1 &&
-                piece >= first && piece <= last) {
-                ++count;
-            }
-        }
-        return count;
-    };
-    // A first deadline cancels what was asked before it, while the player
-    // starts: a whole second without a cancel first, so none of those is
-    // counted as the leave's.
-    cancels();
-    ASSERT_TRUE(wait_for([&] {
-        std::this_thread::sleep_for(std::chrono::seconds(1));
-        return cancels() == 0;
-    })) << "the seeder kept getting cancels while the player read";
+    // Ignore requests made before the reader has its deadlines. Check the
+    // exact piece, offset and length on the wire when the reader leaves.
+    auto& probe = *extension->probe;
+    probe.first = first;
+    probe.last = last;
+    probe.armed = true;
+    ASSERT_TRUE(wait_for([&] { return probe.held.load(); })) << engine.get_status_json(id);
+    ASSERT_FALSE(probe.cancelled);
 
     ASSERT_TRUE(engine.set_wanted_files(id, -1, e03));
-
-    int cancelled = 0;
-    wait_for([&] {
-        cancelled += cancels();
-        return cancelled > 0;
-    }, std::chrono::seconds(3));
-    EXPECT_GT(cancelled, 0) << engine.get_status_json(id);
+    EXPECT_TRUE(wait_for([&] { return probe.cancelled.load(); }, std::chrono::seconds(3)))
+        << "missing cancel for piece " << static_cast<int>(probe.block.piece)
+        << " start " << probe.block.start << " length " << probe.block.length
+        << ' ' << engine.get_status_json(id);
 }
 
 // The player closes on the file the queue is downloading: the file goes on

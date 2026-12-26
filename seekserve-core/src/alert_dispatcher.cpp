@@ -1,6 +1,6 @@
 #include "seekserve/alert_dispatcher.hpp"
 
-#include <spdlog/spdlog.h>
+#include "seekserve/logger.hpp"
 
 namespace seekserve {
 
@@ -13,6 +13,7 @@ void AlertDispatcher::start(lt::session& ses) {
 
     ses.set_alert_notify([this]() {
         std::lock_guard lock(notify_mu_);
+        notified_ = true;
         notify_cv_.notify_one();
     });
 
@@ -33,12 +34,15 @@ void AlertDispatcher::stop() {
 }
 
 void AlertDispatcher::run(lt::session& ses) {
-    spdlog::debug("AlertDispatcher: started");
+    logger::debug("AlertDispatcher: started");
 
     while (running_.load()) {
         {
             std::unique_lock lock(notify_mu_);
-            notify_cv_.wait_for(lock, std::chrono::milliseconds(500));
+            // The queue may have become nonempty while we ran a handler.
+            // libtorrent only notifies on the empty-to-nonempty transition.
+            notify_cv_.wait(lock, [this] { return notified_ || !running_.load(); });
+            notified_ = false;
         }
 
         if (!running_.load()) break;
@@ -53,14 +57,15 @@ void AlertDispatcher::run(lt::session& ses) {
                 try {
                     it->second(alert);
                 } catch (const std::exception& e) {
-                    spdlog::error("AlertDispatcher: handler exception for alert type {}: {}",
+                    logger::error("AlertDispatcher: handler exception for alert type {}: {}",
                                   alert->type(), e.what());
                 }
             }
         }
     }
 
-    spdlog::debug("AlertDispatcher: stopped");
+    ses.set_alert_notify({});
+    logger::debug("AlertDispatcher: stopped");
 }
 
 } // namespace seekserve

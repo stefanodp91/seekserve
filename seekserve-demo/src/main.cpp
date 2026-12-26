@@ -1,4 +1,5 @@
 #include <iostream>
+#include <memory>
 #include <string>
 #include <thread>
 #include <chrono>
@@ -6,7 +7,7 @@
 #include <iomanip>
 #include <algorithm>
 
-#include <spdlog/spdlog.h>
+#include "seekserve/logger.hpp"
 
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/hex.hpp>
@@ -25,6 +26,8 @@
 
 #include <boost/asio/io_context.hpp>
 #include <filesystem>
+
+namespace logger = seekserve::logger;
 
 static std::string infohash_to_hex(const lt::info_hash_t& ih) {
     if (ih.has_v2()) {
@@ -57,12 +60,24 @@ static std::string format_size(std::int64_t bytes) {
     return buf;
 }
 
+// Finish accepts before stopping the detached readers. Each reader owns a
+// socket that must be destroyed before its io_context goes out of scope.
+static void stop_streaming(boost::asio::io_context& ioc, std::thread& io_thread,
+                           seekserve::HttpRangeServer& server) {
+    ioc.stop();
+    io_thread.join();
+    server.stop();
+    while (server.active_connections() != 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
 // Serve a local file directly via HTTP Range Server (no torrent needed)
 static int serve_local_file(const std::string& file_path, const std::string& log_level) {
-    if (log_level == "debug") spdlog::set_level(spdlog::level::debug);
-    else if (log_level == "warn") spdlog::set_level(spdlog::level::warn);
-    else if (log_level == "error") spdlog::set_level(spdlog::level::err);
-    else spdlog::set_level(spdlog::level::info);
+    if (log_level == "debug") logger::set_level(logger::level::debug);
+    else if (log_level == "warn") logger::set_level(logger::level::warn);
+    else if (log_level == "error") logger::set_level(logger::level::error);
+    else logger::set_level(logger::level::info);
 
     if (!std::filesystem::exists(file_path)) {
         std::cerr << "File not found: " << file_path << std::endl;
@@ -95,13 +110,13 @@ static int serve_local_file(const std::string& file_path, const std::string& log
     // Start HTTP server
     boost::asio::io_context ioc;
     seekserve::ServerConfig srv_config;
-    seekserve::HttpRangeServer http_server(ioc, srv_config);
+    auto http_server = std::make_shared<seekserve::HttpRangeServer>(ioc, srv_config);
 
-    http_server.set_auth_token("seekserve");
+    http_server->set_auth_token("seekserve");
     std::string local_id = "00000000";  // hex-compatible ID for local mode
-    http_server.set_byte_source(byte_source, local_id, 0, file_path);
+    http_server->set_byte_source(byte_source, local_id, 0, file_path);
 
-    auto start_result = http_server.start(0);
+    auto start_result = http_server->start(0);
     if (!start_result.ok()) {
         std::cerr << "Failed to start HTTP server: " << start_result.error().message() << std::endl;
         return 1;
@@ -109,7 +124,7 @@ static int serve_local_file(const std::string& file_path, const std::string& log
 
     std::thread io_thread([&ioc]() { ioc.run(); });
 
-    auto stream_url = http_server.stream_url(local_id, 0);
+    auto stream_url = http_server->stream_url(local_id, 0);
     std::cout << "\n========================================"
               << "\n  HTTP Range Server started!"
               << "\n  Stream URL: " << stream_url
@@ -123,9 +138,7 @@ static int serve_local_file(const std::string& file_path, const std::string& log
     std::getline(std::cin, line);
 
     std::cout << "Shutting down..." << std::endl;
-    http_server.stop();
-    ioc.stop();
-    if (io_thread.joinable()) io_thread.join();
+    stop_streaming(ioc, io_thread, *http_server);
 
     return 0;
 }
@@ -168,10 +181,10 @@ int main(int argc, char* argv[]) {
     }
 
     // Configure logging
-    if (log_level == "debug") spdlog::set_level(spdlog::level::debug);
-    else if (log_level == "warn") spdlog::set_level(spdlog::level::warn);
-    else if (log_level == "error") spdlog::set_level(spdlog::level::err);
-    else spdlog::set_level(spdlog::level::info);
+    if (log_level == "debug") logger::set_level(logger::level::debug);
+    else if (log_level == "warn") logger::set_level(logger::level::warn);
+    else if (log_level == "error") logger::set_level(logger::level::error);
+    else logger::set_level(logger::level::info);
 
     std::cout << "SeekServe Demo v0.1.0\n" << std::endl;
 
@@ -186,11 +199,10 @@ int main(int argc, char* argv[]) {
         "udp://tracker.torrent.eu.org:451/announce",
     };
 
-    seekserve::TorrentSessionManager session(config);
+    // These are also used by the alert dispatcher during early exits.
     seekserve::MetadataCatalog catalog;
-
-    // Set up metadata handler
     std::atomic<bool> metadata_ready{false};
+    seekserve::TorrentSessionManager session(config);
 
     session.alert_dispatcher().on<lt::metadata_received_alert>(
         [&](const lt::metadata_received_alert& a) {
@@ -205,7 +217,7 @@ int main(int argc, char* argv[]) {
     session.alert_dispatcher().on<lt::add_torrent_alert>(
         [&](const lt::add_torrent_alert& a) {
             if (a.error) {
-                spdlog::error("Failed to add torrent: {}", a.error.message());
+                logger::error("Failed to add torrent: {}", a.error.message());
                 return;
             }
             auto ti = a.handle.torrent_file();
@@ -363,21 +375,22 @@ int main(int argc, char* argv[]) {
     // Start HTTP Range Server
     boost::asio::io_context ioc;
     seekserve::ServerConfig srv_config;
-    seekserve::HttpRangeServer http_server(ioc, srv_config);
+    auto http_server = std::make_shared<seekserve::HttpRangeServer>(ioc, srv_config);
 
     std::string auth_token = "seekserve";
-    http_server.set_auth_token(auth_token);
-    http_server.set_byte_source(byte_source, torrent_id, file_idx, fi.path);
+    http_server->set_auth_token(auth_token);
+    http_server->set_byte_source(byte_source, torrent_id, file_idx, fi.path);
 
     // Wire HTTP range requests → scheduler
-    http_server.set_range_callback(
+    http_server->set_range_callback(
         [&scheduler, &handle](const seekserve::ByteRange& range,
                               const seekserve::TorrentId&, seekserve::FileIndex) {
             scheduler.on_range_request(range, handle);
         });
 
-    auto start_result = http_server.start(0);
+    auto start_result = http_server->start(0);
     if (!start_result.ok()) {
+        session.alert_dispatcher().stop();
         std::cerr << "Failed to start HTTP server: " << start_result.error().message() << std::endl;
         return 1;
     }
@@ -397,7 +410,7 @@ int main(int argc, char* argv[]) {
         });
 
     // Start Control API Server
-    seekserve::ControlApiServer api_server(ioc, session, catalog, http_server, cache, auth_token);
+    seekserve::ControlApiServer api_server(ioc, session, catalog, *http_server, cache, auth_token);
 
     std::atomic<bool> stop{false};
     api_server.set_shutdown_callback([&stop]() {
@@ -406,6 +419,8 @@ int main(int argc, char* argv[]) {
 
     auto api_result = api_server.start(0);
     if (!api_result.ok()) {
+        http_server->stop();
+        session.alert_dispatcher().stop();
         std::cerr << "Failed to start Control API: " << api_result.error().message() << std::endl;
         return 1;
     }
@@ -413,7 +428,7 @@ int main(int argc, char* argv[]) {
     // Run io_context in background thread
     std::thread io_thread([&ioc]() { ioc.run(); });
 
-    auto stream_url = http_server.stream_url(torrent_id, file_idx);
+    auto stream_url = http_server->stream_url(torrent_id, file_idx);
     std::cout << "\n========================================"
               << "\n  HTTP Range Server started!"
               << "\n  Stream URL: " << stream_url
@@ -480,9 +495,8 @@ int main(int argc, char* argv[]) {
 
     std::cout << "\n\nShutting down..." << std::endl;
     api_server.stop();
-    http_server.stop();
-    ioc.stop();
-    if (io_thread.joinable()) io_thread.join();
+    stop_streaming(ioc, io_thread, *http_server);
+    session.alert_dispatcher().stop();
     if (input_thread.joinable()) input_thread.join();
 
     return 0;
