@@ -251,6 +251,26 @@ void main() {
       await leave(tester);
     });
 
+    testWidgets('a subtitle the film no longer has does not take the audio with it', (tester) async {
+      await chooseTheSecond(tester);
+      await jump(tester, const Duration(minutes: 30));
+      mpv().loads(audio: _audio, subtitles: _subtitles.sublist(0, 1), at: const Duration(minutes: 30));
+      await tester.pump(FakeMpv.opening);
+
+      expect(askedSinceOpened(), ['audio 2']);
+      await leave(tester);
+    });
+
+    testWidgets('nor an audio the film no longer has the subtitle', (tester) async {
+      await chooseTheSecond(tester);
+      await jump(tester, const Duration(minutes: 30));
+      mpv().loads(audio: _audio.sublist(0, 1), subtitles: _subtitles, at: const Duration(minutes: 30));
+      await tester.pump(FakeMpv.opening);
+
+      expect(askedSinceOpened(), ['subtitle 2']);
+      await leave(tester);
+    });
+
     testWidgets('back from the end of the film, the last ones chosen', (tester) async {
       await chooseTheSecond(tester);
       await jump(tester, const Duration(minutes: 30));
@@ -322,6 +342,19 @@ void main() {
       await tester.pump(FakeMpv.opening * 4);
 
       expect((opened().last, mpv().state.playing), ('open 1:00:00 play', true));
+      await leave(tester);
+    });
+
+    testWidgets('a film the app holds between two jumps opens again on a pause', (tester) async {
+      late SsSubtitleHost host;
+      await show(tester, onHost: (given) => host = given ?? host);
+      await loads(tester);
+      await jump(tester, const Duration(minutes: 30));
+      host.hold(const SsHold(message: 'wait'));
+      await tester.pump(FakeMpv.opening);
+      await jump(tester, const Duration(minutes: 60));
+
+      expect((opened().last, mpv().state.playing), ('open 1:00:00 pause', false));
       await leave(tester);
     });
 

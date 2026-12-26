@@ -1,7 +1,5 @@
 import 'package:media_kit/media_kit.dart';
 
-import 'ss_subtitle_choice.dart';
-
 /// Whether nobody chose the track with this [id]: the file's own default.
 bool ssIsAutomaticTrack(String id) => id == 'auto';
 
@@ -46,11 +44,15 @@ class SsReopenMemory {
     if (!reopening) _play = playing;
   }
 
-  /// Whether [tracks] are the file's, with the chosen ones among them. A
-  /// subtitle of another file waits for them too: mpv numbers the tracks as
-  /// they come, and added before them it would take the number of one of them.
-  bool isIn(Tracks tracks) =>
-      ssTracksLoaded(tracks) &&
-      tracks.audio.any((t) => t.id == _audio.id) &&
-      (_subtitle.uri || tracks.subtitle.any((t) => t.id == _subtitle.id));
+  /// The chosen audio track; null when nobody chose one, or [film], the tracks
+  /// a file listed, does not have it.
+  AudioTrack? audioIn(Tracks film) =>
+      !ssIsAutomaticTrack(_audio.id) && film.audio.any((t) => t.id == _audio.id) ? _audio : null;
+
+  /// The chosen subtitle, as [audioIn]: one of another file is never missing.
+  SubtitleTrack? subtitleIn(Tracks film) =>
+      !ssIsAutomaticTrack(_subtitle.id) &&
+              (_subtitle.uri || film.subtitle.any((t) => t.id == _subtitle.id))
+          ? _subtitle
+          : null;
 }

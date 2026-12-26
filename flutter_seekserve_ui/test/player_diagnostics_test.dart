@@ -83,6 +83,28 @@ void main() {
       );
     });
 
+    test('nor out of a name that mpv cuts, and its closing quote with it', () {
+      for (final name in const ['A Film that goes on', "The film's name that goes on"]) {
+        expect(
+          ssRedactPlayerLog("info cplayer:  (+) --edition=0 '$name"),
+          'info cplayer:  (+) --edition=0 <text>',
+        );
+      }
+      expect(
+        ssRedactPlayerLog("info cplayer:  (+) Subs  --sid=3 'The film's name' (subrip) (external)"),
+        'info cplayer:  (+) Subs  --sid=3 <text> (subrip) (external)',
+      );
+    });
+
+    test('nor out of a command that failed: a subtitle has the name of its file', () {
+      for (final address in const ['file:///data/user/0/x/A%20Film.srt', 'http://127.0.0.1:1/stream/x/3']) {
+        expect(
+          ssRedactPlayerLog('error running command _command(sub-add, $address, select, A Film.srt, auto)'),
+          'error running command _command(sub-add <text>)',
+        );
+      }
+    });
+
     test('the rest stays as it is', () {
       expect(
         ssRedactPlayerLog('h264_mediacodec: queueInputBuffer failed: -22'),

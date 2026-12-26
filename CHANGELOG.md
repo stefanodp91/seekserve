@@ -18,7 +18,8 @@
 - The code of a torrent (its info hash) is `<id>` in every line, whatever its level: with it anybody can look the title
   up. With more torrents than one, a line no longer tells which it speaks of: ask the engine for their status.
 - The player's messages too (`ssRedactPlayerLog`): a request that names the stream without its host is `<url>`, a code
-  `<id>`, the name a film gives itself, its editions or its tracks `<text>`, with all else its tags say.
+  `<id>`, the name a film gives itself, its editions or its tracks `<text>`, with all else its tags say. The same when mpv
+  cuts a long name, and for what a command that failed was asked: a subtitle's has the name of its file.
 
 ### Added — An app can draw the player's controls (app #553, #575)
 
@@ -26,6 +27,8 @@
   film is, what it waits for, the error, the tracks and the calls that change them. `subtitleScale` is then the app's
   business, as the title and the back button are: the film's subtitles keep the size media_kit gives them, above
   `setBottomInset`. [How to use it](docs/ADOPTION.md#your-own-controls).
+- For who uses the parts one by one: `SsLoadingCircle.buffering` is a `ValueListenable` and `bufferingNow` is gone,
+  `SsPlayerUnstick.onStuck` gets the point asked (null: where the player is), `SsPlayerMotion.goesOnScreen` is gone.
 - `subtitleFileNames` says how the menu calls the subtitle files; `SsHold.tag` is the host's own, given back as it is.
 
 ### Fixed — The jump and the menus of the player (app #571, #576)
@@ -41,6 +44,7 @@
   stays through the next jump.
 - A subtitle of a file goes back after the film has listed its own tracks: added before, mpv gave it the number of one of
   them, and the next choice could be another track.
+- Each goes back alone: a subtitle the film no longer has kept the chosen audio from coming back, at every jump.
 - With another `streamUrl` the controls say nothing of the film before while the new one opens, or does not answer.
 
 ### Fixed — No engine without the proxy it was asked for (app #596)

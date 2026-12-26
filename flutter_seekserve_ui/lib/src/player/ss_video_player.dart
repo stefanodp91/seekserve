@@ -631,8 +631,10 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
   }
 
   /// Puts back the tracks [keeps] has once the reopened file lists its own:
-  /// with the pieces slow to come that can take minutes. Read as late as
-  /// possible: what the person chose meanwhile counts.
+  /// with the pieces slow to come that can take minutes. A subtitle of another
+  /// file waits too: mpv numbers the tracks as they come, and added first it
+  /// would take the number of one of the film. Read as late as possible: what
+  /// the person chose meanwhile counts.
   Future<void> _restoreTracks(Player player, SsReopenMemory keeps, bool Function() current) async {
     if (ssIsNoTrack(keeps.subtitle.id)) {
       // At once, or the file's default one shows.
@@ -640,16 +642,16 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
       if (!current()) return;
     }
     try {
-      final listed = player.state.tracks;
-      if (!keeps.isIn(listed)) await player.stream.tracks.firstWhere(keeps.isIn);
+      var film = player.state.tracks;
+      if (!ssTracksLoaded(film)) film = await player.stream.tracks.firstWhere(ssTracksLoaded);
       if (!current()) return;
-      final audio = keeps.audio;
-      if (!ssIsAutomaticTrack(audio.id) && player.state.track.audio.id != audio.id) {
+      final audio = keeps.audioIn(film);
+      if (audio != null && player.state.track.audio.id != audio.id) {
         await player.setAudioTrack(audio);
       }
       if (!current()) return;
-      final subtitle = keeps.subtitle;
-      if (!ssIsAutomaticTrack(subtitle.id) && player.state.track.subtitle.id != subtitle.id) {
+      final subtitle = keeps.subtitleIn(film);
+      if (subtitle != null && player.state.track.subtitle.id != subtitle.id) {
         await player.setSubtitleTrack(subtitle);
       }
     } on StateError {

@@ -23,22 +23,23 @@ void main() {
       expect((memory.audio.id, memory.subtitle.id), ('2', 'no'));
     });
 
-    test('they are in the list only once the file gave its own', () {
+    test('each goes back alone, if the film has it', () {
       final film = Tracks(
         audio: [...const Tracks().audio, _audio('1'), _audio('2')],
         subtitle: [...const Tracks().subtitle, _subtitle('1')],
       );
-      bool isIn(Tracks tracks, {AudioTrack? audio, SubtitleTrack? subtitle}) =>
-          (SsReopenMemory()..chosen(audio: audio, subtitle: subtitle)).isIn(tracks);
+      (String?, String?) back({AudioTrack? audio, SubtitleTrack? subtitle}) {
+        final memory = SsReopenMemory()..chosen(audio: audio, subtitle: subtitle);
+        return (memory.audioIn(film)?.id, memory.subtitleIn(film)?.id);
+      }
 
-      expect(isIn(film, audio: _audio('2'), subtitle: _subtitle('1')), isTrue);
-      expect(isIn(film), isTrue);
-      expect(isIn(film, subtitle: _subtitle('no')), isTrue);
-      expect(isIn(film, audio: _audio('3')), isFalse);
-      expect(isIn(film, subtitle: _subtitle('2')), isFalse);
-      final file = SubtitleTrack.uri('http://127.0.0.1:1/film.srt');
-      expect(isIn(film, subtitle: file), isTrue);
-      expect(isIn(const Tracks(), subtitle: file), isFalse);
+      expect(back(), (null, null));
+      expect(back(audio: _audio('2'), subtitle: _subtitle('1')), ('2', '1'));
+      expect(back(audio: _audio('no'), subtitle: _subtitle('no')), ('no', 'no'));
+      expect(back(audio: _audio('2'), subtitle: _subtitle('2')), ('2', null));
+      expect(back(audio: _audio('3'), subtitle: _subtitle('1')), (null, '1'));
+      const file = 'http://127.0.0.1:1/film.srt';
+      expect(back(subtitle: SubtitleTrack.uri(file)), (null, file));
     });
   });
 

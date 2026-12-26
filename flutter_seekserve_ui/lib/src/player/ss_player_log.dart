@@ -10,7 +10,11 @@ final _stream = RegExp(r'/stream/\S+');
 final _torrent = RegExp(r'[0-9a-fA-F]{40,}');
 // The names a film gives itself and its tracks, as mpv lists them.
 final _title = RegExp(r'^(\s*|.*[\s-])(title\s*[:=]\s*)\S.*$', caseSensitive: false, multiLine: true);
-final _trackTitle = RegExp(r"(--(?:[vas]id|edition)=\d+.*?)'.*'");
+// A long one loses its end, and the closing quote with it: a quote ends the
+// name only before the " (...)" that follows it, or at the end of the line.
+final _trackTitle = RegExp(r"(--(?:[vas]id|edition)=\d+.*?)'(?:.*'(?= \(| \[|\s*$)|.*)", multiLine: true);
+// media_kit quotes a command that failed: a subtitle's has its file's name.
+final _command = RegExp(r'(_command\([\w-]+).*');
 // What a file says of itself, whichever the word: the comment of a film is
 // often its name too. mpv writes it all under this prefix.
 final _tags = RegExp(r'^(\S+ display-tags:\s*)\S[^\n]*', multiLine: true);
@@ -24,6 +28,7 @@ final _address = RegExp(r'\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b');
 /// of its line, a network address by `<address>`; the code of a torrent by
 /// `<id>`, and the name of a film or of its tracks by `<text>`.
 String ssRedactPlayerLog(String text) => text
+    .replaceAllMapped(_command, (m) => '${m[1]} <text>)')
     .replaceAll(_url, '<url>')
     .replaceAll(_stream, '<url>')
     .replaceAll(_file, '<file>')
