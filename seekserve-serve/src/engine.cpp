@@ -168,9 +168,16 @@ SeekServeEngine::SeekServeEngine(const Config& config)
                 // Whoever was reading a file of it is gone.
                 if (params) drop_reader_priorities(*params);
                 if (params) drop_share_limits(*params);
-                if (params && sessions_->restore_torrent(id, std::move(*params))) {
-                    ++from_resume_data;
-                    continue;
+                if (params) {
+                    {
+                        std::lock_guard lock(mu_);
+                        unchecked_ids_.insert(id);
+                    }
+                    if (sessions_->restore_torrent(id, std::move(*params))) {
+                        ++from_resume_data;
+                        continue;
+                    }
+                    files_looked_at(id);
                 }
                 spdlog::warn("Engine: resume data of {} not usable, restoring from its URI", id);
             }
@@ -314,15 +321,16 @@ void SeekServeEngine::wire_alerts() {
     sessions_->alert_dispatcher().on<lt::save_resume_data_alert>(
         [this](const lt::save_resume_data_alert& a) {
             if (auto found = sessions_->id_of(a.handle)) {
-                bool removed = false;
-                {
-                    std::lock_guard lock(mu_);
-                    removed = removed_ids_.count(*found) > 0;
-                }
-                // The cache only updates the row of a torrent it still has.
-                if (!removed) cache_->save_resume_data(*found, encode_resume_data(a.params));
+                save_resume_answer(*found, a.params);
             }
             resume_data_answered();
+        });
+
+    // libtorrent has looked at the files of a restored torrent: from here its
+    // answers have the pieces. In order with those answers, in one queue.
+    sessions_->alert_dispatcher().on<lt::torrent_checked_alert>(
+        [this](const lt::torrent_checked_alert& a) {
+            if (auto found = sessions_->id_of(a.handle)) files_looked_at(*found);
         });
 
     // Nothing changed since the last save, no metadata yet, torrent gone.
@@ -458,6 +466,7 @@ Result<void> SeekServeEngine::remove_torrent(const TorrentId& id, bool delete_fi
     {
         std::lock_guard lock(mu_);
         removed_ids_.insert(id);
+        unchecked_ids_.erase(id);
         states_.erase(id);
         ends_ahead_.erase(id);
     }
@@ -1617,6 +1626,26 @@ void SeekServeEngine::request_all_resume_data(bool flush_to_disk) {
     for (const auto& id : sessions_->list_torrents()) {
         request_resume_data(id, flush_to_disk);
     }
+}
+
+void SeekServeEngine::save_resume_answer(const TorrentId& id, lt::add_torrent_params answer) {
+    bool unchecked = false;
+    {
+        std::lock_guard lock(mu_);
+        if (removed_ids_.count(id)) return;
+        unchecked = unchecked_ids_.count(id) > 0;
+    }
+    if (unchecked) {
+        const auto saved = decode_resume_data(cache_->load_resume_data(id));
+        if (saved) keep_saved_pieces(answer, *saved);
+    }
+    // The cache only updates the row of a torrent it still has.
+    cache_->save_resume_data(id, encode_resume_data(std::move(answer)));
+}
+
+void SeekServeEngine::files_looked_at(const TorrentId& id) {
+    std::lock_guard lock(mu_);
+    unchecked_ids_.erase(id);
 }
 
 void SeekServeEngine::resume_data_answered() {

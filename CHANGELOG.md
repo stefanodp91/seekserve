@@ -23,6 +23,10 @@
   After a format tried again, ▶/⏸ listened to the player that was gone.
 - The subtitles menu no longer lists the torrent's files when there is no `streamUrlBuilder` to open them.
 
+### Fixed — What is saved before the files are looked at keeps the pieces (app #578)
+
+- A torrent restored a moment ago has no pieces for libtorrent until it has looked at its files. A save in that time (a start and a pause, trackers taken away, the end) wrote it without pieces, and the next start had it at 0 %: now it keeps the pieces its row had.
+
 ### Changed — Smaller wastes (app #581)
 
 - Every HTTP answer says `Connection: close`, as the server does after it; it said `keep-alive`.

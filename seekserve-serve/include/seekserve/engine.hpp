@@ -306,6 +306,9 @@ private:
                              bool even_if_unchanged = false);
     void request_resume_data(const TorrentId& id, bool flush_to_disk = false);
     void request_all_resume_data(bool flush_to_disk = false);
+    // Writes an answer in the torrent's row, unless the torrent was removed.
+    void save_resume_answer(const TorrentId& id, lt::add_torrent_params answer);
+    void files_looked_at(const TorrentId& id);
     // One request was answered, with data or with nothing to write.
     void resume_data_answered();
     // Asks for every torrent and waits for the answers, up to
@@ -329,6 +332,9 @@ private:
     // Guards alert handlers against late alerts of a removed torrent; an id
     // leaves it when the torrent is added again (app BUG-68).
     std::unordered_set<TorrentId> removed_ids_;
+    // Restored from resume data, their files not looked at yet: libtorrent's
+    // answers have no pieces (keep_saved_pieces). Guarded by mu_.
+    std::unordered_set<TorrentId> unchecked_ids_;
     // The file whose ends come ahead, by torrent, and their pieces (app
     // BUG-231). Guarded by mu_.
     struct EndsAhead {

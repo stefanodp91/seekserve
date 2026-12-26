@@ -21,6 +21,12 @@ std::optional<lt::add_torrent_params> decode_resume_data(const std::vector<char>
 /// the piece priorities its deadlines left. A file wanted alone stays.
 void drop_reader_priorities(lt::add_torrent_params& params);
 
+/// Until it has looked at the files of a restored torrent, libtorrent answers
+/// without its pieces, and the next start would believe there are none (app
+/// #578): such an answer takes the pieces saved before. One that has pieces
+/// stays as it is.
+void keep_saved_pieces(lt::add_torrent_params& answer, const lt::add_torrent_params& saved);
+
 /// No limit on what the torrent shares when it comes back (app DEC-996): the
 /// tap closed on a finished torrent is the engine's to decide each time,
 /// never a limit a restart keeps on a torrent that downloads again.

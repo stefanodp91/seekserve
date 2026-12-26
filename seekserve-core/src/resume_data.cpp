@@ -50,6 +50,13 @@ void drop_reader_priorities(lt::add_torrent_params& params) {
     }
 }
 
+void keep_saved_pieces(lt::add_torrent_params& answer, const lt::add_torrent_params& saved) {
+    if (!answer.have_pieces.empty()) return;
+    answer.have_pieces = saved.have_pieces;
+    answer.verified_pieces = saved.verified_pieces;
+    answer.unfinished_pieces = saved.unfinished_pieces;
+}
+
 void drop_share_limits(lt::add_torrent_params& params) {
     params.upload_limit = -1;
     params.max_uploads = -1;

@@ -112,6 +112,32 @@ TEST(ResumeDataTest, ARestartDropsShareLimitsWrittenBefore) {
 
 // Whatever is in the database, the engine must start: bytes that are not
 // resume data are nothing, and the torrent is restored another way.
+// Asked before libtorrent has looked at the files, it answers without the
+// pieces: those saved before stand (app #578).
+TEST(ResumeDataTest, AnAnswerWithoutPiecesTakesTheSavedOnes) {
+    auto saved = params_with_peers();
+    saved.unfinished_pieces[lt::piece_index_t{3}].resize(4, true);
+    auto answer = params_with_peers();
+    answer.have_pieces.clear();
+    answer.trackers = {"http://tracker.invalid/other"};
+
+    keep_saved_pieces(answer, saved);
+
+    EXPECT_EQ(answer.have_pieces, saved.have_pieces);
+    EXPECT_EQ(answer.unfinished_pieces.size(), 1u);
+    EXPECT_EQ(answer.trackers, std::vector<std::string>{"http://tracker.invalid/other"});
+}
+
+TEST(ResumeDataTest, AnAnswerWithPiecesKeepsItsOwn) {
+    auto saved = params_with_peers();
+    saved.have_pieces.set_all();
+    auto answer = params_with_peers();
+
+    keep_saved_pieces(answer, saved);
+
+    EXPECT_EQ(answer.have_pieces, params_with_peers().have_pieces);
+}
+
 TEST(ResumeDataTest, UnreadableBytesAreNothing) {
     EXPECT_FALSE(decode_resume_data({}).has_value());
     EXPECT_FALSE(decode_resume_data({'x', 'y', 'z'}).has_value());

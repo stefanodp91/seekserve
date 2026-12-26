@@ -309,6 +309,69 @@ TEST_F(EngineResumeDataTest, ATorrentAddedAgainKeepsTheResumeDataItHas) {
     EXPECT_EQ(decode(stored(id)).have_pieces.size(), kPieces);
 }
 
+// Restored, a torrent has no pieces for libtorrent until it has looked at its
+// files: what is saved in that time keeps the ones it had, whoever asks for
+// the save. Many files, so that the look takes longer than the calls.
+class EngineResumeDataBeforeTheCheckTest : public EngineResumeDataTest {
+protected:
+    static constexpr int kFiles = 2000;
+    static constexpr int kFileSize = 1024;
+    static constexpr const char* kTracker = "http://127.0.0.1:3/announce";
+
+    void SetUp() override {
+        EngineResumeDataTest::SetUp();
+        config_.session.resume_save_interval = std::chrono::seconds(0);
+        const auto folder = dir_ / "engine" / "many";
+        fs::create_directories(folder);
+        for (int f = 0; f < kFiles; ++f) {
+            std::ofstream((folder / (std::to_string(f) + ".bin")).string(), std::ios::binary)
+                << std::string(kFileSize, static_cast<char>(f));
+        }
+        lt::create_torrent ct(lt::list_files(folder.string()), kPiece);
+        ct.add_tracker(kTracker);
+        lt::set_piece_hashes(ct, (dir_ / "engine").string());
+        const auto buf = ct.generate_buf();
+        const auto torrent = (dir_ / "many.torrent").string();
+        std::ofstream(torrent, std::ios::binary)
+            .write(buf.data(), static_cast<std::streamsize>(buf.size()));
+        id_ = first_run(torrent);
+        ASSERT_TRUE(has_every_piece());
+    }
+
+    bool has_every_piece() {
+        const auto pieces = decode(stored(id_)).have_pieces;
+        return !pieces.empty() && pieces.all_set();
+    }
+
+    std::string id_;
+};
+
+TEST_F(EngineResumeDataBeforeTheCheckTest, AStartAndAPauseKeepThePieces) {
+    {
+        SeekServeEngine engine(config_);
+        ASSERT_TRUE(engine.start_torrent(id_));
+        ASSERT_TRUE(engine.pause_torrent(id_));
+    }
+    EXPECT_TRUE(has_every_piece());
+}
+
+TEST_F(EngineResumeDataBeforeTheCheckTest, AStartAndTheEndKeepThePieces) {
+    {
+        SeekServeEngine engine(config_);
+        ASSERT_TRUE(engine.start_torrent(id_));
+    }
+    EXPECT_TRUE(has_every_piece());
+}
+
+TEST_F(EngineResumeDataBeforeTheCheckTest, TrackersTakenAwayLeaveThePieces) {
+    {
+        SeekServeEngine engine(config_);
+        ASSERT_TRUE(engine.remove_trackers(id_, {kTracker}));
+    }
+    EXPECT_TRUE(has_every_piece());
+    EXPECT_TRUE(decode(stored(id_)).trackers.empty());
+}
+
 // Without the switch the engine behaves as before: nothing is kept.
 TEST_F(EngineResumeDataTest, WritesNothingWhenSwitchedOff) {
     config_.session.resume_data = false;
