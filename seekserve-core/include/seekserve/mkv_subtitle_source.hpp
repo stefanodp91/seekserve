@@ -39,6 +39,10 @@ public:
     std::int64_t file_size() const override;
     std::int64_t ready_bytes(std::int64_t offset, std::int64_t len) const override;
     Result<void> prepare(std::chrono::milliseconds wait) override;
+    // Same, but bytes that are already here, and only have to come through
+    // libtorrent, are waited for up to `answer_wait`: a missing piece may
+    // take minutes to download, they take a moment (app #582).
+    Result<void> prepare(std::chrono::milliseconds wait, std::chrono::milliseconds answer_wait);
     std::optional<ByteRange> preparing_range() const override;
     std::int64_t file_offset(std::int64_t offset) const override;
     // "video/x-matroska" for an MP4 served as Matroska.
@@ -49,6 +53,8 @@ public:
     std::string reason() const;
 
 private:
+    // Whether no byte of the range is still to download.
+    bool is_here(std::int64_t offset, std::int64_t len) const;
     // The file once prepared, without locking: it never changes after.
     const RebuiltFile* layout() const;
     // The file for what `read` reads, or nullptr with the reason in `why`;

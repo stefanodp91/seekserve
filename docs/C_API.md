@@ -63,8 +63,8 @@ While no reader ever came to the file, those pieces are the only urgent ones, fo
 urgent as the download brings in this long, at least `urgent_floor_bytes` (default 2621440) of
 them and never fewer than two (`SCHEDULER_POLICY.md`).
 
-`piece_cache_bytes` (default 16 MB): a piece that arrives during a stream is read through
-libtorrent, which has it before it is written to the file (app BUG-236); a stream keeps so
+`piece_cache_bytes` (default 16 MB): a piece not known to be written yet, or shared by two
+files, is read through libtorrent (app BUG-236, #582); a stream keeps so
 many bytes of such pieces for its next chunks, always at least one piece, and two while two
 readers (the player and a passenger) are in different ones, even over the limit (app #577).
 

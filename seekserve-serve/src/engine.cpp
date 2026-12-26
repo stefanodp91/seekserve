@@ -273,6 +273,9 @@ void SeekServeEngine::wire_alerts() {
             if (!found) return;
             const auto& id = *found;
             auto piece = static_cast<PieceIndex>(a.piece_index);
+            // First: whoever finds it there must not find it written too,
+            // from the time before.
+            written_of(a.handle)->on_verified(piece);
 
             std::lock_guard lock(mu_);
             auto* state = find_state(id);
@@ -326,11 +329,29 @@ void SeekServeEngine::wire_alerts() {
             resume_data_answered();
         });
 
-    // libtorrent has looked at the files of a restored torrent: from here its
-    // answers have the pieces. In order with those answers, in one queue.
+    // libtorrent has looked at the files of a torrent. What it found there is
+    // written, and the answers about a restored one have its pieces from
+    // here: in order with those answers, in one queue.
     sessions_->alert_dispatcher().on<lt::torrent_checked_alert>(
         [this](const lt::torrent_checked_alert& a) {
+            written_of(a.handle)->on_flushed();
             if (auto found = sessions_->id_of(a.handle)) files_looked_at(*found);
+        });
+
+    // What is in the files of each torrent (app #582).
+    sessions_->alert_dispatcher().on<lt::cache_flushed_alert>(
+        [this](const lt::cache_flushed_alert& a) { written_of(a.handle)->on_flushed(); });
+    sessions_->alert_dispatcher().on<lt::file_error_alert>(
+        [this](const lt::file_error_alert& a) { written_of(a.handle)->on_file_error(); });
+    sessions_->alert_dispatcher().on<lt::state_changed_alert>(
+        [this](const lt::state_changed_alert& a) {
+            if (a.state != lt::torrent_status::checking_resume_data) return;
+            written_of(a.handle)->forget();
+        });
+    sessions_->alert_dispatcher().on<lt::torrent_removed_alert>(
+        [this](const lt::torrent_removed_alert& a) {
+            std::lock_guard lock(written_mu_);
+            written_.erase(a.handle);
         });
 
     // Nothing changed since the last save, no metadata yet, torrent gone.
@@ -490,15 +511,7 @@ Result<void> SeekServeEngine::pause_torrent(const TorrentId& id) {
     return {};
 }
 
-namespace {
-
-// libtorrent's error keeps a torrent paused until it is cleared, and
-// clear_error alone checks the files against the sizes libtorrent remembers
-// of them: what made the error, a file it could not open, is there again
-// (its stat cache goes only when the files are released). A recheck clears
-// the error, releases the files and reads them again. A torrent in error has
-// no peers to lose.
-void try_again_after_error(const lt::torrent_handle& handle, const TorrentId& id) {
+void SeekServeEngine::try_again_after_error(const lt::torrent_handle& handle, const TorrentId& id) {
     lt::torrent_status st;
     try {
         st = handle.status();
@@ -507,10 +520,15 @@ void try_again_after_error(const lt::torrent_handle& handle, const TorrentId& id
     }
     if (!st.errc) return;
     spdlog::warn("Engine: torrent {} in error ({}), checked again", id, st.errc.message());
-    handle.force_recheck();
+    check_files_again(handle);
 }
 
-}  // namespace
+void SeekServeEngine::check_files_again(const lt::torrent_handle& handle) {
+    // Now, not only when libtorrent says so: a stream opened in between must
+    // not trust what was written before.
+    written_of(handle)->forget();
+    handle.force_recheck();
+}
 
 Result<void> SeekServeEngine::resume_torrent(const TorrentId& id) {
     auto handle = sessions_->get_handle(id);
@@ -574,7 +592,7 @@ Result<void> SeekServeEngine::recheck_torrent(const TorrentId& id) {
     if (!handle.is_valid()) {
         return make_error_code(errc::torrent_not_found);
     }
-    handle.force_recheck();
+    check_files_again(handle);
     spdlog::info("Engine: recheck of torrent {}", id);
     return {};
 }
@@ -841,7 +859,7 @@ Result<void> SeekServeEngine::want_files(const TorrentId& id, FileIndex reader,
             state->source = std::make_shared<ByteSource>(
                 handle, reader, file_path, *state->mapper, state->avail,
                 std::chrono::duration_cast<std::chrono::milliseconds>(config_.server.read_timeout),
-                state->pieces, config_.server.piece_cache_bytes);
+                state->pieces, config_.server.piece_cache_bytes, written_of(handle));
 
             state->scheduler = std::make_unique<StreamingScheduler>(
                 config_.scheduler, state->avail, *state->mapper);
@@ -862,6 +880,9 @@ Result<void> SeekServeEngine::want_files(const TorrentId& id, FileIndex reader,
                 std::lock_guard lock(mu_);
                 states_[id] = std::move(state);
             }
+            // The pieces that are here go to the file: read from it as soon
+            // as libtorrent says so, through libtorrent until then.
+            handle.flush_cache();
         }
     } catch (const std::exception& e) {
         spdlog::debug("Engine: torrent {} went while its files were chosen: {}", id, e.what());
@@ -1394,7 +1415,11 @@ Result<SeekServeEngine::ShareSubtitles> SeekServeEngine::share_subtitles(const s
     // missing piece, so the app knows before the TV asks whether an MP4 goes
     // as Matroska (app WORK-37 step 7d3). Outside the lock: reading the
     // index of a film takes a moment.
-    if (rebuilt->state() == SubtitleShareState::pending) (void)rebuilt->prepare(std::chrono::milliseconds(0));
+    if (rebuilt->state() == SubtitleShareState::pending) {
+        (void)rebuilt->prepare(std::chrono::milliseconds(0),
+                               std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   config_.server.read_timeout));
+    }
     return ShareSubtitles{rebuilt->state(), rebuilt->reason()};
 }
 
@@ -1669,6 +1694,13 @@ void SeekServeEngine::flush_resume_data() {
     if (!done) {
         spdlog::warn("Engine: {} resume data request(s) unanswered at shutdown", resume_pending_);
     }
+}
+
+std::shared_ptr<WrittenPieces> SeekServeEngine::written_of(const lt::torrent_handle& handle) {
+    std::lock_guard lock(written_mu_);
+    auto& pieces = written_[handle];
+    if (!pieces) pieces = std::make_shared<WrittenPieces>();
+    return pieces;
 }
 
 SeekServeEngine::TorrentState* SeekServeEngine::find_state(const TorrentId& id) {

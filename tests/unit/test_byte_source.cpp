@@ -417,12 +417,21 @@ protected:
         std::int64_t piece_cache_bytes = 16 * 1024 * 1024) {
         return std::make_unique<ByteSource>(lt::torrent_handle{}, 0, file_path_, *mapper_,
                                             *avail_, std::chrono::seconds(1), pieces,
-                                            piece_cache_bytes);
+                                            piece_cache_bytes, written_);
     }
+
+    // There, and in the file.
+    void mark_written(PieceIndex piece) {
+        avail_->mark_complete(piece);
+        written_->on_verified(piece);
+        written_->on_flushed();
+    }
+
+    std::shared_ptr<WrittenPieces> written_ = std::make_shared<WrittenPieces>();
 };
 
 TEST_F(ByteSourcePiecesTest, APieceThatArrivesDuringTheStreamIsReadThroughTheLibrary) {
-    avail_->mark_complete(0);
+    mark_written(0);
     auto pieces = std::make_shared<FakePieceReader>();
     pieces->answers.emplace(1, filled(kPieceLength, 'R'));
     auto src = make_reading_source(pieces);
@@ -436,11 +445,25 @@ TEST_F(ByteSourcePiecesTest, APieceThatArrivesDuringTheStreamIsReadThroughTheLib
     EXPECT_EQ(pieces->reads.load(), 1);
 }
 
-TEST_F(ByteSourcePiecesTest, APieceOnDiskWhenTheStreamStartsIsReadFromTheFile) {
+// There when the stream starts, but maybe still being written (app #582).
+TEST_F(ByteSourcePiecesTest, APieceNotKnownToBeInTheFileIsReadThroughTheLibrary) {
     mark_all_complete();
+    written_->on_verified(0);
     auto pieces = std::make_shared<FakePieceReader>();
     pieces->answers.emplace(0, filled(kPieceLength, 'R'));
     auto src = make_reading_source(pieces);
+
+    auto result = src->read(0, 100);
+
+    ASSERT_TRUE(result.ok());
+    for (int i = 0; i < 100; ++i) EXPECT_EQ(result.value()[i], 'R') << i;
+}
+
+// Written while the stream goes on, it is read from the file from then on.
+TEST_F(ByteSourcePiecesTest, APieceInTheFileIsReadFromTheFile) {
+    auto pieces = std::make_shared<FakePieceReader>();
+    auto src = make_reading_source(pieces);
+    mark_written(0);
 
     auto result = src->read(0, 100);
 
@@ -461,6 +484,31 @@ TEST_F(ByteSourcePiecesTest, APieceIsReadOnceThenFromMemory) {
     EXPECT_EQ(pieces->reads.load(), 1);
     EXPECT_EQ(src->piece_reads(), 1);
     EXPECT_EQ(src->cache_hits(), 1);
+}
+
+// A piece this file shares with the next one: written while nobody wanted
+// this file, its bytes are not in it.
+TEST_F(ByteSourcePiecesTest, APieceOfTwoFilesIsReadThroughTheLibrary) {
+    lt::file_storage two;
+    two.set_piece_length(kPieceLength);
+    two.add_file("t/a.bin", kPieceLength + 100);
+    two.add_file("t/b.bin", kPieceLength);
+    two.set_num_pieces(3);
+    mapper_ = std::make_unique<ByteRangeMapper>(two, 0);
+    mark_written(0);
+    mark_written(1);
+    auto pieces = std::make_shared<FakePieceReader>();
+    pieces->answers.emplace(1, filled(kPieceLength, 'R'));
+    auto src = make_reading_source(pieces);
+
+    auto whole = src->read(0, 10);
+    auto shared = src->read(kPieceLength, 10);
+    src.reset();
+
+    ASSERT_TRUE(whole.ok());
+    EXPECT_EQ(whole.value()[0], test_byte(0));
+    ASSERT_TRUE(shared.ok());
+    EXPECT_EQ(shared.value()[0], 'R');
 }
 
 TEST_F(ByteSourcePiecesTest, CancelledItKeepsNoPieceInMemory) {
@@ -513,7 +561,7 @@ TEST_F(ByteSourcePiecesTest, AReaderAloneKeepsOnlyThePieceItIsIn) {
 }
 
 TEST_F(ByteSourcePiecesTest, AReadAcrossAPieceOnDiskAndANewOne) {
-    avail_->mark_complete(0);
+    mark_written(0);
     auto pieces = std::make_shared<FakePieceReader>();
     pieces->answers.emplace(1, filled(kPieceLength, 'R'));
     auto src = make_reading_source(pieces);
@@ -542,7 +590,7 @@ TEST_F(ByteSourcePiecesTest, APieceTheLibraryDoesNotHaveGoesBackToWaiting) {
 
 // What the stream did, for the app's debug log (app BUG-238, DEC-660).
 TEST_F(ByteSourcePiecesTest, ItCountsTheReadsFromTheFileAndTheWaitsThatEndedEmpty) {
-    avail_->mark_complete(0);
+    mark_written(0);
     auto pieces = std::make_shared<FakePieceReader>();
     auto src = make_reading_source(pieces);
 

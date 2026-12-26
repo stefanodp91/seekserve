@@ -18,6 +18,7 @@ add_executable(seekserve-unit-tests
     unit/test_startup_focus.cpp
     unit/test_ends_ahead.cpp
     unit/test_piece_cache.cpp
+    unit/test_written_pieces.cpp
     unit/test_piece_reader.cpp
     unit/test_wait_piece.cpp
     unit/test_tracker_list.cpp
@@ -88,6 +89,43 @@ target_compile_definitions(seekserve-integration-tests PRIVATE
 )
 
 gtest_discover_tests(seekserve-integration-tests)
+
+# --- Tests with a disk that takes its time ---
+# libtorrent's own mmap_storage.cpp, with a call to the test where libtorrent
+# can simulate a slow write: linked before the library, it takes the place of
+# the library's. An executable of its own, the others keep libtorrent's.
+set(SEEKSERVE_MMAP_STORAGE "${CMAKE_SOURCE_DIR}/extern/libtorrent/src/mmap_storage.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SEEKSERVE_MMAP_STORAGE}")
+file(READ "${SEEKSERVE_MMAP_STORAGE}" storage_source)
+string(REPLACE "#ifdef TORRENT_SIMULATE_SLOW_WRITE" "seekserve_test_before_write(static_cast<int>(piece));
+#ifdef TORRENT_SIMULATE_SLOW_WRITE" held_source "${storage_source}")
+if(held_source STREQUAL storage_source)
+    message(FATAL_ERROR "seekserve: libtorrent's mmap_storage.cpp has no slow write to hold")
+endif()
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/held_mmap_storage.cpp"
+    CONTENT "void seekserve_test_before_write(int piece);\n${held_source}" @ONLY)
+
+add_executable(seekserve-disk-tests
+    integration/test_written_pieces.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/held_mmap_storage.cpp"
+)
+
+target_include_directories(seekserve-disk-tests PRIVATE
+    $<TARGET_PROPERTY:torrent-rasterbar,INCLUDE_DIRECTORIES>
+)
+target_compile_definitions(seekserve-disk-tests PRIVATE
+    $<TARGET_PROPERTY:torrent-rasterbar,COMPILE_DEFINITIONS>
+)
+target_link_libraries(seekserve-disk-tests
+    PRIVATE
+        seekserve-core
+        seekserve-serve
+        nlohmann_json::nlohmann_json
+        GTest::gtest
+        GTest::gtest_main
+)
+
+gtest_discover_tests(seekserve-disk-tests)
 
 # --- C API tests ---
 add_executable(seekserve-capi-tests

@@ -31,14 +31,18 @@ public:
         for (auto p = from / kPiece; p <= to / kPiece; ++p) missing_.insert(p);
     }
     void arrive() { missing_.clear(); }
+    // Its bytes come only to who waits this long for them.
+    void answer_after(std::chrono::milliseconds wait) { answer_after_ = wait; }
 
     Result<std::vector<std::uint8_t>> read(std::int64_t offset, std::int64_t len,
-                                           std::chrono::milliseconds) override {
+                                           std::chrono::milliseconds wait) override {
         if (cancelled) return make_error_code(errc::cancelled);
+        longest_wait = std::max(longest_wait, wait);
         auto end = std::min<std::int64_t>(offset + len, static_cast<std::int64_t>(data_.size()));
         for (auto p = offset / kPiece; p <= (end - 1) / kPiece; ++p) {
             if (missing_.count(p)) return make_error_code(errc::timeout_waiting_for_piece);
         }
+        if (wait < answer_after_) return make_error_code(errc::timeout_waiting_for_piece);
         return Bytes(data_.begin() + offset, data_.begin() + end);
     }
     std::int64_t ready_bytes(std::int64_t offset, std::int64_t len) const override {
@@ -53,8 +57,10 @@ public:
     std::int64_t file_size() const override { return static_cast<std::int64_t>(data_.size()); }
 
     bool cancelled = false;
+    std::chrono::milliseconds longest_wait{0};
 
 private:
+    std::chrono::milliseconds answer_after_{0};
     Bytes data_;
     std::set<std::int64_t> missing_;
 };
@@ -112,6 +118,27 @@ TEST(MkvSubtitleSource, ItWaitsForTheHeadAndTheCuesThenServesTheRebuiltFile) {
     EXPECT_FALSE(source.preparing_range());
     EXPECT_EQ(read_all(source, 7000), expected(file, *some_lines()));
     EXPECT_EQ(source.file_size(), static_cast<std::int64_t>(expected(file, *some_lines()).size()));
+}
+
+// Bytes that are here but come through libtorrent are waited for, missing
+// ones are not: the app asks once, before the TV does (app #582).
+TEST(MkvSubtitleSource, ItWaitsForTheBytesThatAreHereNotForTheMissingOnes) {
+    auto file = fixture();
+    auto inner = std::make_shared<PieceSource>(file);
+    inner->answer_after(100ms);
+    const auto size = static_cast<std::int64_t>(file.size());
+    inner->lose(size - 500, size - 1);
+    MkvSubtitleSource source(inner, some_lines());
+
+    EXPECT_EQ(source.prepare(0ms).error(), make_error_code(errc::timeout_waiting_for_piece));
+    EXPECT_EQ(inner->longest_wait, 0ms);
+    EXPECT_EQ(source.prepare(0ms, 100ms).error(), make_error_code(errc::timeout_waiting_for_piece));
+    ASSERT_TRUE(source.preparing_range());
+    EXPECT_GE(source.preparing_range()->end, size - 500) << "past the head, up to the missing bytes";
+
+    inner->arrive();
+    EXPECT_TRUE(source.prepare(0ms, 100ms));
+    EXPECT_EQ(source.state(), SubtitleShareState::ready);
 }
 
 TEST(MkvSubtitleSource, AMissingPieceInTheMiddleSendsWhatIsThereFirst) {

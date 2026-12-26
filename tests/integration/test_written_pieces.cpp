@@ -1,0 +1,217 @@
+// A stream opened while a piece is still being written (app #582): libtorrent
+// says it has a piece once its hash passes, which it checks from memory, and
+// the file may not have its bytes yet. One write is held for as long as the
+// test wants (held_write.hpp). Offline: a second session seeds the torrent on
+// 127.0.0.1 and the engine reaches it only through LoopbackSocks5.
+
+#include <gtest/gtest.h>
+
+#include <unistd.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <libtorrent/add_torrent_params.hpp>
+#include <libtorrent/create_torrent.hpp>
+#include <libtorrent/hex.hpp>
+#include <libtorrent/load_torrent.hpp>
+#include <libtorrent/session.hpp>
+#include <libtorrent/session_params.hpp>
+#include <libtorrent/settings_pack.hpp>
+#include <libtorrent/torrent_info.hpp>
+#include <libtorrent/torrent_status.hpp>
+#include <nlohmann/json.hpp>
+
+#include "seekserve/engine.hpp"
+
+#include "held_write.hpp"
+#include "http_range_client.hpp"
+#include "loopback_socks5.hpp"
+
+// Called by the copy of libtorrent's mmap_storage.cpp before each write.
+void seekserve_test_before_write(int piece) { seekserve::test::HeldWrite::before_write(piece); }
+
+namespace seekserve {
+namespace {
+
+namespace fs = std::filesystem;
+using json = nlohmann::json;
+using namespace std::chrono_literals;
+using test::HeldWrite;
+using test::http_get_body;
+using test::LoopbackSocks5;
+
+constexpr int kPiece = 16 * 1024;  // one block: a piece is one write
+constexpr int kFilePieces = 8;
+constexpr int kHeldPiece = 5;
+const char* const kFolder = "Film";
+const char* const kFilm = "a.mkv";
+const char* const kOther = "b.mkv";
+
+template <typename Pred>
+bool wait_for(Pred done, std::chrono::seconds limit = 20s) {
+    auto until = std::chrono::steady_clock::now() + limit;
+    while (std::chrono::steady_clock::now() < until) {
+        if (done()) return true;
+        std::this_thread::sleep_for(10ms);
+    }
+    return done();
+}
+
+std::string content_of(int size, std::uint32_t seed) {
+    std::string data(static_cast<std::size_t>(size), '\0');
+    std::uint32_t x = seed * 2654435761u + 1;
+    for (auto& c : data) {
+        x = x * 1664525u + 1013904223u;
+        c = static_cast<char>(x >> 24);
+    }
+    return data;
+}
+
+class WrittenPiecesTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        dir_ = fs::temp_directory_path() / ("seekserve_written_" + std::to_string(::getpid()));
+        fs::remove_all(dir_);
+        fs::create_directories(dir_ / "seed" / kFolder);
+        fs::create_directories(dir_ / "engine");
+        film_ = content_of(kPiece * kFilePieces, 1);
+        write(kFilm, film_);
+        // Whole pieces: the two files share none.
+        write(kOther, content_of(kPiece * kFilePieces, 2));
+        auto files = lt::list_files((dir_ / "seed" / kFolder).string());
+        std::sort(files.begin(), files.end(),
+                  [](const auto& a, const auto& b) { return a.filename < b.filename; });
+        lt::create_torrent ct(std::move(files), kPiece, lt::create_torrent::v1_only);
+        lt::set_piece_hashes(ct, (dir_ / "seed").string());
+        ti_ = lt::load_torrent_buffer(ct.generate_buf()).ti;
+
+        lt::settings_pack sp;
+        sp.set_str(lt::settings_pack::listen_interfaces, "127.0.0.1:0");
+        sp.set_bool(lt::settings_pack::enable_dht, false);
+        sp.set_bool(lt::settings_pack::enable_lsd, false);
+        sp.set_bool(lt::settings_pack::enable_upnp, false);
+        sp.set_bool(lt::settings_pack::enable_natpmp, false);
+        seeder_ = std::make_unique<lt::session>(lt::session_params{sp});
+        lt::add_torrent_params atp;
+        atp.ti = ti_;
+        atp.save_path = (dir_ / "seed").string();
+        atp.flags &= ~(lt::torrent_flags::auto_managed | lt::torrent_flags::paused);
+        auto handle = seeder_->add_torrent(std::move(atp));
+        ASSERT_TRUE(wait_for([&] { return handle.status().state == lt::torrent_status::seeding; }));
+
+        ASSERT_NE(proxy_.port(), 0);
+        SeekServeEngine::Config config;
+        config.session.save_path = (dir_ / "engine").string();
+        config.session.enable_webtorrent = false;
+        config.session.proxy.enabled = true;
+        config.session.proxy.hostname = "127.0.0.1";
+        config.session.proxy.port = proxy_.port();
+        config.cache.db_path = (dir_ / "cache.db").string();
+        config.auth_token = "tok";
+        engine_ = std::make_unique<SeekServeEngine>(config);
+        ASSERT_TRUE(engine_->start_server(0));
+    }
+
+    void TearDown() override {
+        engine_.reset();
+        seeder_.reset();
+        std::error_code ec;
+        fs::remove_all(dir_, ec);
+    }
+
+    void write(const char* name, const std::string& data) {
+        std::ofstream((dir_ / "seed" / kFolder / name).string(), std::ios::binary)
+            .write(data.data(), static_cast<std::streamsize>(data.size()));
+    }
+
+    void add() {
+        auto const& v1 = ti_->info_hashes().v1;
+        auto added = engine_->add_torrent(
+            "magnet:?xt=urn:btih:" +
+            lt::aux::to_hex({v1.data(), static_cast<std::ptrdiff_t>(v1.size())}) +
+            "&x.pe=127.0.0.1:" + std::to_string(seeder_->listen_port()));
+        ASSERT_TRUE(added);
+        id_ = added.value();
+        ASSERT_TRUE(wait_for([&] { return status().value("has_metadata", false); }));
+    }
+
+    json status() { return json::parse(engine_->get_status_json(id_)); }
+
+    // Every piece the torrent wants has passed its hash.
+    bool verified() {
+        const auto s = status();
+        const auto state = s.value("state", 0);
+        return s.value("progress", 0.0) >= 1.0 && (state == lt::torrent_status::finished ||
+                                                   state == lt::torrent_status::seeding);
+    }
+
+    std::string read(int piece) {
+        const auto from = piece * kPiece;
+        return http_get_body(engine_->get_stream_url(id_, 0).value(),
+                             "bytes=" + std::to_string(from) + "-" + std::to_string(from + kPiece - 1));
+    }
+
+    std::string right(int piece) const {
+        return film_.substr(static_cast<std::size_t>(piece) * kPiece, kPiece);
+    }
+
+    // The stream opened again with the write of kHeldPiece held: what it
+    // gives of that piece, let go once the stream has had time to answer.
+    std::string read_while_written(FileIndex behind) {
+        HeldWrite write(kHeldPiece);
+        add();
+        EXPECT_TRUE(engine_->set_wanted_files(id_, 0, behind));
+        EXPECT_TRUE(wait_for([&] { return write.reached() && verified(); }))
+            << engine_->get_status_json(id_);
+        EXPECT_TRUE(engine_->select_file(id_, 0));
+        auto answer = std::async(std::launch::async, [&] { return read(kHeldPiece); });
+        answer.wait_for(500ms);
+        write.let_go();
+        return answer.get();
+    }
+
+    fs::path dir_;
+    std::string film_;
+    std::shared_ptr<lt::torrent_info const> ti_;
+    std::unique_ptr<lt::session> seeder_;
+    LoopbackSocks5 proxy_;
+    std::unique_ptr<SeekServeEngine> engine_;
+    TorrentId id_;
+};
+
+// The other file not wanted: libtorrent still has its picker.
+TEST_F(WrittenPiecesTest, AnUnfinishedTorrentGivesTheRightBytes) {
+    EXPECT_EQ(read_while_written(/*behind=*/-1), right(kHeldPiece));
+}
+
+// Every piece there: libtorrent keeps no count of the writes.
+TEST_F(WrittenPiecesTest, AFinishedTorrentGivesTheRightBytes) {
+    EXPECT_EQ(read_while_written(/*behind=*/1), right(kHeldPiece));
+}
+
+// Once written the pieces are read from the file, chunk by chunk: only those
+// still in memory are worth a whole piece through libtorrent.
+TEST_F(WrittenPiecesTest, AFileAlreadyWrittenIsReadFromTheFile) {
+    add();
+    ASSERT_TRUE(engine_->set_wanted_files(id_, 0, 1));
+    ASSERT_TRUE(wait_for([&] { return verified(); })) << engine_->get_status_json(id_);
+
+    EXPECT_TRUE(wait_for([&] {
+        EXPECT_TRUE(engine_->select_file(id_, 0));
+        std::this_thread::sleep_for(20ms);
+        for (int p = 0; p < kFilePieces; ++p) EXPECT_EQ(read(p), right(p)) << p;
+        return status().value("piece_reads", -1) == 0;
+    })) << engine_->get_status_json(id_);
+}
+
+}  // namespace
+}  // namespace seekserve

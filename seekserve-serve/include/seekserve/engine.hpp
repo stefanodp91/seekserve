@@ -3,6 +3,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <map>
 #include <unordered_map>
 #include <unordered_set>
 #include <mutex>
@@ -30,6 +31,7 @@
 #include "seekserve/startup_focus.hpp"
 #include "seekserve/ends_ahead.hpp"
 #include "seekserve/wait_focus.hpp"
+#include "seekserve/written_pieces.hpp"
 #include "seekserve/piece_reader.hpp"
 #include "seekserve/mkv_subtitle_source.hpp"
 #include "seekserve/subtitle_track.hpp"
@@ -309,6 +311,17 @@ private:
     // Writes an answer in the torrent's row, unless the torrent was removed.
     void save_resume_answer(const TorrentId& id, lt::add_torrent_params answer);
     void files_looked_at(const TorrentId& id);
+    // libtorrent's error keeps a torrent paused until it is cleared, and
+    // clear_error alone checks the files against the sizes libtorrent remembers
+    // of them: what made the error, a file it could not open, is there again
+    // (its stat cache goes only when the files are released). A recheck clears
+    // the error, releases the files and reads them again. A torrent in error has
+    // no peers to lose.
+    void try_again_after_error(const lt::torrent_handle& handle, const TorrentId& id);
+    void check_files_again(const lt::torrent_handle& handle);
+    // The pieces of a torrent known to be in its files (app #582). By handle:
+    // a torrent removed and added again is another one.
+    std::shared_ptr<WrittenPieces> written_of(const lt::torrent_handle& handle);
     // One request was answered, with data or with nothing to write.
     void resume_data_answered();
     // Asks for every torrent and waits for the answers, up to
@@ -365,6 +378,9 @@ private:
     // By share id, which is also the share's stream id in its URL.
     std::unordered_map<std::string, ShareState> shares_;
     std::mutex shares_mu_;
+
+    std::map<lt::torrent_handle, std::shared_ptr<WrittenPieces>> written_;
+    std::mutex written_mu_;
 
     // Resume data requests libtorrent has not answered yet.
     int resume_pending_ = 0;

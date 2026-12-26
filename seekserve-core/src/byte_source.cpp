@@ -30,7 +30,8 @@ ByteSource::ByteSource(lt::torrent_handle handle,
                        PieceAvailabilityIndex& avail,
                        std::chrono::milliseconds read_timeout,
                        std::shared_ptr<PieceReader> pieces,
-                       std::int64_t piece_cache_bytes)
+                       std::int64_t piece_cache_bytes,
+                       std::shared_ptr<const WrittenPieces> written)
     : handle_(std::move(handle))
     , file_idx_(file_idx)
     , file_path_(file_path)
@@ -39,14 +40,13 @@ ByteSource::ByteSource(lt::torrent_handle handle,
     , timeout_(read_timeout)
     , file_size_(mapper.file_size())
     , pieces_(std::move(pieces))
+    , written_(std::move(written))
     , cache_(piece_cache_bytes)
 {
-    first_piece_ = mapper_.first_piece();
-    const PieceIndex end = mapper_.end_piece();
-    on_disk_at_start_.resize(static_cast<std::size_t>(std::max(0, end - first_piece_)));
-    for (PieceIndex p = first_piece_; p < end; ++p) {
-        on_disk_at_start_[static_cast<std::size_t>(p - first_piece_)] = avail_.is_complete(p);
-    }
+}
+
+bool ByteSource::in_the_file(PieceIndex piece) const {
+    return written_ && written_->has(piece) && !mapper_.is_shared(piece);
 }
 
 std::int64_t ByteSource::piece_reads() const { return piece_reads_.load(); }
@@ -122,8 +122,7 @@ Result<std::vector<std::uint8_t>> ByteSource::read_by_piece(std::int64_t offset,
             piece = span.first;
             in_piece = span.first_offset;
             n = std::min<std::int64_t>(end - pos, mapper_.piece_length() - in_piece);
-            const auto i = static_cast<std::size_t>(piece - first_piece_);
-            on_disk = i < on_disk_at_start_.size() && on_disk_at_start_[i];
+            on_disk = in_the_file(piece);
         }
         if (on_disk) {
             auto bytes = read_from_disk(pos, n);

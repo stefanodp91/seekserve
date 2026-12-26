@@ -158,6 +158,19 @@ TEST_F(ByteRangeMapperTest, FirstPieceAndEndPieceLastFile) {
 
 // --- piece_length() / file_size() ---
 
+TEST_F(ByteRangeMapperTest, APieceIsSharedWhenAnotherFileHasBytesOfIt) {
+    ByteRangeMapper video(fs_, 0);
+    EXPECT_FALSE(video.is_shared(0));
+    EXPECT_FALSE(video.is_shared(1));
+    EXPECT_TRUE(video.is_shared(2));
+    ByteRangeMapper subtitles(fs_, 1);
+    EXPECT_TRUE(subtitles.is_shared(2));
+    ByteRangeMapper extra(fs_, 2);
+    EXPECT_TRUE(extra.is_shared(2));
+    EXPECT_FALSE(extra.is_shared(3));
+    EXPECT_FALSE(extra.is_shared(4)) << "the last piece, shorter";
+}
+
 TEST_F(ByteRangeMapperTest, PieceLengthAndFileSize) {
     ByteRangeMapper mapper0(fs_, 0);
     EXPECT_EQ(mapper0.piece_length(), 1000);

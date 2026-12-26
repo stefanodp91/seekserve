@@ -19,6 +19,7 @@ add_library(seekserve-core STATIC
     src/measured_settings.cpp
     src/upload_tap.cpp
     src/piece_cache.cpp
+    src/written_pieces.cpp
     src/byte_source.cpp
     src/file_source.cpp
     src/ebml.cpp

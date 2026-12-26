@@ -18,7 +18,17 @@ const RebuiltFile* MkvSubtitleSource::layout() const {
     return ready_.load(std::memory_order_acquire);
 }
 
+bool MkvSubtitleSource::is_here(std::int64_t offset, std::int64_t len) const {
+    len = std::min(len, inner_->file_size() - offset);
+    return inner_->ready_bytes(offset, len) >= len;
+}
+
 Result<void> MkvSubtitleSource::prepare(std::chrono::milliseconds wait) {
+    return prepare(wait, wait);
+}
+
+Result<void> MkvSubtitleSource::prepare(std::chrono::milliseconds wait,
+                                        std::chrono::milliseconds answer_wait) {
     if (cancelled_.load()) return make_error_code(errc::cancelled);
     if (layout()) return {};
     std::lock_guard prepare_lock(prepare_mu_);
@@ -29,6 +39,10 @@ Result<void> MkvSubtitleSource::prepare(std::chrono::milliseconds wait) {
     // so far are on disk by then).
     MkvRead read = [&](std::int64_t offset, std::int64_t len) -> Result<std::vector<std::uint8_t>> {
         auto got = inner_->read(offset, len, wait);
+        if (!got && got.error() == make_error_code(errc::timeout_waiting_for_piece) &&
+            answer_wait > wait && is_here(offset, len)) {
+            got = inner_->read(offset, len, answer_wait);
+        }
         if (!got && got.error() == make_error_code(errc::timeout_waiting_for_piece)) {
             std::lock_guard lock(mu_);
             waiting_for_ = ByteRange{offset, offset + len - 1};

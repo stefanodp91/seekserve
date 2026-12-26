@@ -1,5 +1,7 @@
 #include "seekserve/byte_range_mapper.hpp"
 
+#include <algorithm>
+
 #include <spdlog/spdlog.h>
 
 namespace seekserve {
@@ -49,6 +51,12 @@ PieceIndex ByteRangeMapper::end_piece() const {
     if (file_size_ == 0) return first_piece();
     auto req = fs_.map_file(lt::file_index_t{file_idx_}, file_size_ - 1, 1);
     return static_cast<PieceIndex>(req.piece) + 1;
+}
+
+bool ByteRangeMapper::is_shared(PieceIndex piece) const {
+    const std::int64_t start = static_cast<std::int64_t>(piece) * piece_length_;
+    const std::int64_t end = std::min(start + piece_length_, fs_.total_size());
+    return start < file_offset_ || end > file_offset_ + file_size_;
 }
 
 } // namespace seekserve

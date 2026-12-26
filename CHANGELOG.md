@@ -23,6 +23,17 @@
   After a format tried again, ▶/⏸ listened to the player that was gone.
 - The subtitles menu no longer lists the torrent's files when there is no `streamUrlBuilder` to open them.
 
+### Fixed — A piece is read from the file only once it is written there (app #582)
+
+- libtorrent has a piece as soon as its hash passes, when its last blocks may still wait to be written. A stream opened in
+  that moment took every piece that was there for written and read zeros or old bytes from the file, with no error: a
+  film just finished, or a seek that opens the stream again. Now a piece comes from the file only after libtorrent has
+  said, with a flush asked at each opening, that its writes are done; until then through libtorrent (`WrittenPieces`).
+- A piece shared by two files always comes through libtorrent: its bytes may be in the part file, not in the file.
+- `share_subtitles` waits, up to the read timeout, for bytes that are there but come through libtorrent: it is asked
+  once, and an answer too early sent an MP4 to the TV with the wrong type. It does not wait for missing pieces.
+- New tests, `seekserve-disk-tests`, with a write held back in libtorrent's own storage.
+
 ### Fixed — What is saved before the files are looked at keeps the pieces (app #578)
 
 - A torrent restored a moment ago has no pieces for libtorrent until it has looked at its files. A save in that time (a start and a pause, trackers taken away, the end) wrote it without pieces, and the next start had it at 0 %: now it keeps the pieces its row had.
