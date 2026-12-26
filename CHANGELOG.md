@@ -13,6 +13,11 @@
 - The player is the one of 0.6.0, and draws its buttons from `SsPlayerControls`, the same an app's own controls get
   (below): one rule for the jump, the menus and the wait, whoever draws them.
 
+### Changed — The log never says which torrent (app #602)
+
+- The code of a torrent (its info hash) is `<id>` in every line, whatever its level: with it anybody can look the title
+  up. With more torrents than one, a line no longer tells which it speaks of: ask the engine for their status.
+
 ### Added — An app can draw the player's controls (app #553, #575)
 
 - `SsVideoPlayer.controlsBuilder` draws the app's controls in place of the player's, from `SsPlayerControls`: where the

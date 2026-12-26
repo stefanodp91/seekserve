@@ -1,5 +1,7 @@
 #include "seekserve/logger.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -25,6 +27,29 @@ void write_to_system(level at, const std::string& message) {
 void write_to_system(level, const std::string&) {}
 #endif
 
+// The hexadecimal digits of the shortest code of a torrent, that of BitTorrent v1.
+constexpr std::ptrdiff_t kTorrentCodeDigits = 40;
+
+// `message` with `<id>` for each code of a torrent: with one anybody can look
+// the title up, and a log goes where its reader sends it (app #602). Here, so
+// that no line has to think of it.
+std::string without_torrent_codes(const std::string& message) {
+    const auto is_digit = [](unsigned char c) { return std::isxdigit(c) != 0; };
+    std::string out;
+    out.reserve(message.size());
+    for (auto at = message.begin(); at != message.end();) {
+        const auto end = std::find_if_not(at, message.end(), is_digit);
+        if (end - at >= kTorrentCodeDigits) {
+            out += "<id>";
+        } else {
+            out.append(at, end);
+        }
+        at = std::find_if(end, message.end(), is_digit);
+        out.append(end, at);
+    }
+    return out;
+}
+
 }  // namespace
 
 namespace detail {
@@ -40,7 +65,7 @@ void Arg::append_to(std::string& out) const {
 }
 
 void write(level at, std::string_view format, const Arg* args, std::size_t count) {
-    const auto message = formatted(format, args, count);
+    const auto message = without_torrent_codes(formatted(format, args, count));
 
     const auto now = std::chrono::system_clock::now();
     const auto seconds = std::chrono::system_clock::to_time_t(now);

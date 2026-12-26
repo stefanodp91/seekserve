@@ -52,5 +52,32 @@ TEST(Logger, SaysOnlyWhatReachesItsLevel) {
     EXPECT_NE(out.find("] [error] an error\n"), std::string::npos) << out;
 }
 
+// With the code of a torrent anybody can look its title up (app #602).
+TEST(Logger, NeverSaysTheCodeOfATorrent) {
+    const std::string v1(40, 'a');
+    const std::string v2 = std::string(32, '0') + std::string(32, 'F');
+    ::testing::internal::CaptureStdout();
+    logger::info("torrent {} added", v1);
+    logger::warn("{}/{} failed: {}", v2, 3, "disk full");
+    logger::error("no such torrent: " + v1);
+    logger::warn("torrent {}", v1 + "," + v2);
+    const auto out = ::testing::internal::GetCapturedStdout();
+
+    EXPECT_EQ(out.find("aaaa"), std::string::npos) << out;
+    EXPECT_EQ(out.find("FFFF"), std::string::npos) << out;
+    EXPECT_NE(out.find("torrent <id> added\n"), std::string::npos) << out;
+    EXPECT_NE(out.find("<id>/3 failed: disk full\n"), std::string::npos) << out;
+    EXPECT_NE(out.find("no such torrent: <id>\n"), std::string::npos) << out;
+    EXPECT_NE(out.find("torrent <id>,<id>\n"), std::string::npos) << out;
+}
+
+TEST(Logger, LeavesShorterCodesAndNumbersAsTheyAre) {
+    const std::string almost(39, 'a');
+    ::testing::internal::CaptureStdout();
+    logger::warn("{} deadbeef {} facade", almost, 1234567890123456789);
+    const auto out = ::testing::internal::GetCapturedStdout();
+    EXPECT_NE(out.find(almost + " deadbeef 1234567890123456789 facade\n"), std::string::npos) << out;
+}
+
 }  // namespace
 }  // namespace seekserve

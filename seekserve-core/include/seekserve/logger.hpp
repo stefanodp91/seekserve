@@ -11,6 +11,8 @@
 // and the level, and `{}` for each argument. It takes the place of spdlog and
 // fmt, whose formatting of every type weighed about 300 KB in the Android
 // library for the strings and whole numbers logged here.
+//
+// A line never says the code of a torrent (its info hash): `<id>` is there.
 namespace seekserve::logger {
 
 enum class level { debug, info, warn, error, off };
