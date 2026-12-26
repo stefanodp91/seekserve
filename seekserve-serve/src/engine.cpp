@@ -1464,7 +1464,14 @@ void SeekServeEngine::start_tick_timer() {
 void SeekServeEngine::on_tick(const boost::system::error_code& ec) {
     if (ec) return;
 
-    for (const auto& id : read_torrents()) tick_reader(id);
+    for (const auto& id : read_torrents()) {
+        // libtorrent throws on a handle whose torrent went in between.
+        try {
+            tick_reader(id);
+        } catch (const std::exception& e) {
+            spdlog::debug("Engine: torrent {} went during its tick: {}", id, e.what());
+        }
+    }
 
     // Torrents that changed are saved again every resume_save_interval: a
     // process killed without warning loses at most that much.
@@ -1503,14 +1510,7 @@ std::vector<TorrentId> SeekServeEngine::read_torrents() const {
 void SeekServeEngine::tick_reader(const TorrentId& id) {
     auto handle = sessions_->get_handle(id);
     if (!handle.is_valid()) return;
-    lt::torrent_status st;
-    // libtorrent throws on a handle whose torrent went in between.
-    try {
-        st = handle.status(lt::torrent_handle::query_pieces);
-    } catch (const std::exception& e) {
-        spdlog::debug("Engine: torrent {} went before its tick: {}", id, e.what());
-        return;
-    }
+    const auto st = handle.status(lt::torrent_handle::query_pieces);
 
     PieceIndex awaited = kNoPiece;
     bool watch_wait = false;
@@ -1520,6 +1520,9 @@ void SeekServeEngine::tick_reader(const TorrentId& id) {
         std::lock_guard lock(mu_);
         auto* state = find_state(id);
         if (!state || !state->scheduler) return;
+        // Removed and added again since: this state is of the new torrent,
+        // the pieces and the handle of the old one.
+        if (sessions_->get_handle(id) != handle) return;
         take_missed_pieces(*state, st);
         state->scheduler->tick(handle, st);
         if (state->focus && state->focus->over(state->avail, StartupFocus::Clock::now())) {

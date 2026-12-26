@@ -463,6 +463,19 @@ TEST_F(ByteSourcePiecesTest, APieceIsReadOnceThenFromMemory) {
     EXPECT_EQ(src->cache_hits(), 1);
 }
 
+TEST_F(ByteSourcePiecesTest, CancelledItKeepsNoPieceInMemory) {
+    auto pieces = std::make_shared<FakePieceReader>();
+    pieces->answers.emplace(1, filled(kPieceLength, 'R'));
+    auto src = make_reading_source(pieces);
+    avail_->mark_complete(1);
+    ASSERT_TRUE(src->read(1000, 10).ok());
+    ASSERT_EQ(src->cached_bytes(), kPieceLength);
+
+    src->cancel();
+
+    EXPECT_EQ(src->cached_bytes(), 0);
+}
+
 // The player and the passenger of the subtitles in two pieces that do not
 // fit in the memory together (app #577).
 TEST_F(ByteSourcePiecesTest, TwoReadersInTwoPiecesReadEachOnce) {

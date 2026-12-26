@@ -8,6 +8,7 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -19,10 +20,12 @@
 #include <vector>
 
 #include <libtorrent/create_torrent.hpp>
+#include <libtorrent/torrent_status.hpp>
 #include <nlohmann/json.hpp>
 #include <sqlite3.h>
 
 #include "seekserve/engine.hpp"
+#include "seekserve/offline_cache.hpp"
 
 namespace seekserve {
 namespace {
@@ -112,8 +115,10 @@ protected:
         fs::remove_all(dir_, ec);
     }
 
-    // Adds a whole torrent of one file to the engine; its id.
-    std::string add_whole(SeekServeEngine& engine, const std::string& name, int seed) {
+    // Adds a torrent of one file to the engine, with its first `good` bytes
+    // right and the others wrong; its id, once its pieces are known.
+    std::string add_torrent(SeekServeEngine& engine, const std::string& name, int seed,
+                            int good) {
         std::vector<char> data(kSize);
         for (int i = 0; i < kSize; ++i) data[i] = static_cast<char>(i * 31 + seed);
         const auto file = (dir_ / "engine" / name).string();
@@ -125,14 +130,22 @@ protected:
         std::ofstream(path, std::ios::binary)
             .write(buf.data(), static_cast<std::streamsize>(buf.size()));
 
+        std::fill(data.begin() + good, data.end(), '\0');
+        std::ofstream(file, std::ios::binary).write(data.data(), kSize);
+
         auto id = engine.add_torrent(path);
         EXPECT_TRUE(id);
         if (!id) return "";
         EXPECT_TRUE(wait_for([&] {
             auto j = json::parse(engine.get_status_json(id.value()));
-            return j.value("has_metadata", false) && j.value("progress", 0.0) >= 1.0;
+            return j.value("has_metadata", false) && j.value("state", 0) != lt::torrent_status::checking_files &&
+                   j.value("progress", 0.0) >= static_cast<double>(good) / kSize;
         }));
         return id.value();
+    }
+
+    std::string add_whole(SeekServeEngine& engine, const std::string& name, int seed) {
+        return add_torrent(engine, name, seed, kSize);
     }
 
     fs::path dir_;
@@ -159,6 +172,19 @@ TEST_F(EngineTickTest, TheStateIsFreeWhileTheProgressIsWritten) {
 
     EXPECT_TRUE(answered) << "the engine's state waited for the write";
     EXPECT_TRUE(asked.get());
+    engine.stop_server();
+}
+
+TEST_F(EngineTickTest, TheRowOfTheReadersFileSaysWhatItHas) {
+    SeekServeEngine engine(config_);
+    ASSERT_TRUE(engine.start_server(0));
+    const auto id = add_torrent(engine, "a.mkv", 7, kSize / 2);
+    ASSERT_TRUE(engine.select_file(id, 0));
+
+    EXPECT_TRUE(wait_for([&] {
+        const auto rows = OfflineCacheManager(config_.cache).list_cached();
+        return rows.size() == 1 && rows[0].progress == 0.5f;
+    }));
     engine.stop_server();
 }
 
