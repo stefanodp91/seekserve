@@ -9,8 +9,8 @@ register, roadmap) lives in the app repository, `obsidian-eclipse`, in
 `dev` holds the whole of 0.6.0 (pull request 1, up to `354421f`), the engine fixes made here up to `4562fad`, and those
 of the reviews of these and of the merge (app #596 to #600: see the changelog; read by others up to `746b7e2`: what came
 after are the two small fixes of that last review). The player of 0.6.0 has again what the app uses (`controlsBuilder`,
-`SsPlayerControls`, `subtitleFileNames`; app #571, #575, #576). Published up to the merge of 0.6.0, `f9c7daf` (tag
-`v0.6.0`); the nine commits after it and what follows are not. The app still pins `30ac539`, and needs `ac9eabd`. An app
+`SsPlayerControls`, `subtitleFileNames`; app #571, #575, #576). Published up to `81a9251`, ten commits after
+the merge of 0.6.0, `f9c7daf` (tag `v0.6.0`). The app pins `81a9251` since 2026-12-26, not published yet. An app
 that moves here takes `media_kit`, `media_kit_video` and `media_kit_libs_android_video` from `external/media_kit` at the
 same commit, no longer from pub.dev.
 
