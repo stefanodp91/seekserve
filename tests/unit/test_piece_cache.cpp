@@ -44,7 +44,7 @@ TEST(PieceCacheTest, OverTheLimitTheLeastRecentlyUsedGoes) {
 }
 
 // Two readers in two pieces that do not fit together must not take each
-// other's away at every chunk (app #577, DEC-1251).
+// other's away at every chunk (app #577, DEC-1252).
 TEST(PieceCacheTest, TwoPiecesInUseStayOverTheLimit) {
     PieceCache cache(100);
     cache.put(1, piece_of(100, 'a'));

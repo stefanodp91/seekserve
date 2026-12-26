@@ -16,7 +16,7 @@ namespace seekserve {
 // At most `max_bytes`, except for the pieces two readers are in: the player
 // and the passenger of the subtitles in two pieces that do not fit together
 // would take each other's away, and read a whole piece at every chunk (app
-// #577, DEC-1251). The newest always stays, even bigger than the limit.
+// #577, DEC-1252). The newest always stays, even bigger than the limit.
 class PieceCache {
 public:
     explicit PieceCache(std::int64_t max_bytes);

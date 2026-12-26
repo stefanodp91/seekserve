@@ -88,7 +88,7 @@ typedef void (*ss_event_callback_t)(const char* event_json, void* user_data);
 // (optional; read after the keys above; app BUG-236, DEC-657):
 //   "piece_cache_bytes" (int, default 16 MB): how many bytes of such pieces a
 //     stream keeps for its next chunks, always at least one piece, and two
-//     while two readers are in different ones (app #577, DEC-1251). A piece
+//     while two readers are in different ones (app #577, DEC-1252). A piece
 //     that arrives during the stream is read through libtorrent, which has
 //     it before it is written to the file.
 // config_json keys for a passenger the film waits for (optional; read after

@@ -137,7 +137,7 @@ struct ServerConfig {
     std::chrono::seconds stall_timeout{0};
     // How many bytes of pieces read through libtorrent a stream keeps for its
     // next chunks; always at least one piece, and the two of two readers who
-    // are in different ones (app BUG-236, #577, DEC-657, DEC-1251).
+    // are in different ones (app BUG-236, #577, DEC-657, DEC-1252).
     std::int64_t piece_cache_bytes = 16 * 1024 * 1024;
 };
 
