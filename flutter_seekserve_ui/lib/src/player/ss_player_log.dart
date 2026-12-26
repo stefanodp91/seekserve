@@ -10,7 +10,10 @@ final _stream = RegExp(r'/stream/\S+');
 final _torrent = RegExp(r'[0-9a-fA-F]{40,}');
 // The names a film gives itself and its tracks, as mpv lists them.
 final _title = RegExp(r'^(\s*|.*[\s-])(title\s*[:=]\s*)\S.*$', caseSensitive: false, multiLine: true);
-final _trackTitle = RegExp(r"(--[vas]id=\d+.*?)'.*'");
+final _trackTitle = RegExp(r"(--(?:[vas]id|edition)=\d+.*?)'.*'");
+// What a file says of itself, whichever the word: the comment of a film is
+// often its name too. mpv writes it all under this prefix.
+final _tags = RegExp(r'^(\S+ display-tags:\s*)\S[^\n]*', multiLine: true);
 // A path runs to the end of the line: a file's name may hold spaces, and
 // mpv does not say where it ends (app BUG-271, DEC-746).
 final _file = RegExp(r'(?<![\w/])/(?:data|storage|sdcard|mnt)/[^\n]*');
@@ -25,6 +28,7 @@ String ssRedactPlayerLog(String text) => text
     .replaceAll(_stream, '<url>')
     .replaceAll(_file, '<file>')
     .replaceAll(_torrent, '<id>')
+    .replaceAllMapped(_tags, (m) => '${m[1]}<text>')
     .replaceAllMapped(_title, (m) => '${m[1]}${m[2]}<text>')
     .replaceAllMapped(_trackTitle, (m) => '${m[1]}<text>')
     .replaceAll(_address, '<address>');

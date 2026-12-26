@@ -73,6 +73,16 @@ void main() {
       );
     });
 
+    test('nor does it come out of what the file says of itself', () {
+      for (final tag in const ['Title: A Film', 'Comment: A Film', 'Description: a man', 'Series: A Film', 'Album: A Film']) {
+        expect(ssRedactPlayerLog('info display-tags:  $tag'), 'info display-tags:  <text>');
+      }
+      expect(
+        ssRedactPlayerLog("info cplayer:  (+) --edition=0 'A Film' (*)"),
+        'info cplayer:  (+) --edition=0 <text> (*)',
+      );
+    });
+
     test('the rest stays as it is', () {
       expect(
         ssRedactPlayerLog('h264_mediacodec: queueInputBuffer failed: -22'),

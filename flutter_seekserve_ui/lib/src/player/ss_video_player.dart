@@ -289,7 +289,10 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     // seeks to where the film is, which can queue as any seek.
     if (state == AppLifecycleState.resumed) _unstick?.arm();
     if (state != AppLifecycleState.paused) return;
-    if (widget.pauseInBackground) _player?.pause();
+    if (widget.pauseInBackground) {
+      _reopenKeeps.askedToPlay(false);
+      _player?.pause();
+    }
     // In the background the app may be killed without another word.
     _positions?.flush();
   }
@@ -379,9 +382,11 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
         onError: (Object _) {},
       ),
     );
+    final keeps = _reopenKeeps;
+    player.stream.track.listen((t) => keeps.chosen(audio: t.audio, subtitle: t.subtitle));
     // Turned off by the host as «None», not as the person's choice (app DEC-1015).
     _subtitleHost = ssNewSubtitleHost(
-      _PlayerSubtitlePort(player, timeline),
+      _PlayerSubtitlePort(player, timeline, keeps),
       onTurnedOff: () => widget.onExtraSubtitleCleared?.call(),
       onHost: widget.onSubtitleHost,
     );
@@ -556,25 +561,17 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
       return;
     }
     _start?.recovered();
-    // The player says nothing of them until the last reopen has loaded.
-    final (:audio, :subtitle, :play) = _reopenKeeps.take((
-      audio: player.state.track.audio,
-      subtitle: player.state.track.subtitle,
-      play: player.state.playing,
-    ), reopening: timeline.isReopening);
+    final keeps = _reopenKeeps
+      ..reopens(playing: player.state.playing, reopening: timeline.isReopening);
     await reopens.run(
       target,
       () {
         _unstick?.reopened();
-        return player.open(Media(widget.streamUrl, start: target), play: play);
+        return player.open(Media(widget.streamUrl, start: target), play: keeps.play);
       },
-      (current) => _restoreTracks(player, audio, subtitle, current),
+      (current) => _restoreTracks(player, keeps, current),
     );
   }
-
-  /// How long a player waits for the file's tracks before keeping its
-  /// default ones.
-  static const _tracksTimeout = Duration(seconds: 15);
 
   /// [choice] as this player can take it now; null when it cannot.
   SsSubtitleChoice? _restorable(SsSubtitleChoice choice) => ssSubtitleToRestore(
@@ -614,64 +611,47 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
       host.clear();
       widget.onExtraSubtitleCleared?.call();
     }
+    Future<void> use(SubtitleTrack track) => _useSubtitle(player, _reopenKeeps, track);
     switch (choice) {
       case SsSubtitleNone():
-        await player.setSubtitleTrack(SubtitleTrack.no());
+        await use(SubtitleTrack.no());
       case SsSubtitleEmbedded(:final id):
         final track = player.state.tracks.subtitle.where((t) => t.id == id).firstOrNull;
-        if (track != null) await player.setSubtitleTrack(track);
+        if (track != null) await use(track);
       case SsSubtitleFile(:final fileIndex):
         final urlOf = widget.streamUrlBuilder;
         final file = widget.torrentFiles.where((f) => f.index == fileIndex).firstOrNull;
         if (urlOf == null || file == null) return;
         // Prioritize download of the subtitle file
         widget.onFileSelectRequested?.call(fileIndex);
-        await player.setSubtitleTrack(SubtitleTrack.uri(urlOf(fileIndex), title: file.name));
+        await use(SubtitleTrack.uri(urlOf(fileIndex), title: file.name));
       case SsSubtitleExtra():
         break;
     }
   }
 
-  Future<void> _restoreTracks(
-    Player player,
-    AudioTrack audio,
-    SubtitleTrack subtitle,
-    bool Function() current,
-  ) async {
-    final keepAudio = !ssIsAutomaticTrack(audio.id);
-    final keepSubtitle = !ssIsAutomaticTrack(subtitle.id);
-    if (!keepAudio && !keepSubtitle) return;
-    if (keepSubtitle && (subtitle.id == 'no' || subtitle.uri)) {
-      await player.setSubtitleTrack(subtitle);
+  /// Puts back the tracks [keeps] has once the reopened file lists its own:
+  /// with the pieces slow to come that can take minutes. Read as late as
+  /// possible: what the person chose meanwhile counts.
+  Future<void> _restoreTracks(Player player, SsReopenMemory keeps, bool Function() current) async {
+    if (ssIsNoTrack(keeps.subtitle.id)) {
+      // At once, or the file's default one shows.
+      await player.setSubtitleTrack(keeps.subtitle);
       if (!current()) return;
     }
-    final embeddedSubtitle = keepSubtitle && subtitle.id != 'no' && !subtitle.uri;
-    if (!keepAudio && !embeddedSubtitle) return;
     try {
-      // The reopened file lists its tracks again once it is loaded.
-      final tracks = await player.stream.tracks
-          .firstWhere(
-            (t) =>
-                (!keepAudio || t.audio.any((a) => a.id == audio.id)) &&
-                (!embeddedSubtitle ||
-                    t.subtitle.any((s) => s.id == subtitle.id)),
-          )
-          .timeout(_tracksTimeout);
+      final listed = player.state.tracks;
+      if (!keeps.isIn(listed)) await player.stream.tracks.firstWhere(keeps.isIn);
       if (!current()) return;
-      if (keepAudio) {
-        await player.setAudioTrack(
-          tracks.audio.firstWhere((a) => a.id == audio.id),
-        );
+      final audio = keeps.audio;
+      if (!ssIsAutomaticTrack(audio.id) && player.state.track.audio.id != audio.id) {
+        await player.setAudioTrack(audio);
       }
-      // Turned off, or another one, while the file loaded: that stays.
-      final untouched = ssIsAutomaticTrack(player.state.track.subtitle.id);
-      if (embeddedSubtitle && current() && untouched) {
-        await player.setSubtitleTrack(
-          tracks.subtitle.firstWhere((s) => s.id == subtitle.id),
-        );
+      if (!current()) return;
+      final subtitle = keeps.subtitle;
+      if (!ssIsAutomaticTrack(subtitle.id) && player.state.track.subtitle.id != subtitle.id) {
+        await player.setSubtitleTrack(subtitle);
       }
-    } on TimeoutException {
-      // The file did not load in time: its default tracks stay.
     } on StateError {
       // The player was disposed while waiting.
     }
@@ -698,7 +678,10 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
           if (mounted) widget.onBufferingChanged?.call(buffering);
         },
         onSeek: widget.onSeek,
-        onPlayPause: widget.onPlayPause,
+        onPlayPause: ({required bool isPlaying}) {
+          _reopenKeeps.askedToPlayOrPause();
+          widget.onPlayPause?.call(isPlaying: isPlaying);
+        },
         onSubtitleChosen: (choice) => unawaited(_chooseSubtitle(choice)),
       );
 
@@ -773,12 +756,19 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
   }
 }
 
+/// [player] draws [track]: kept at once, as it may have to wait its turn.
+Future<void> _useSubtitle(Player player, SsReopenMemory keeps, SubtitleTrack track) {
+  keeps.chosen(subtitle: track);
+  return player.setSubtitleTrack(track);
+}
+
 /// [SsSubtitlePort] over a media_kit [Player].
 class _PlayerSubtitlePort implements SsSubtitlePort {
-  _PlayerSubtitlePort(this._player, this._timeline);
+  _PlayerSubtitlePort(this._player, this._timeline, this._keeps);
 
   final Player _player;
   final SsPlayerTimeline _timeline;
+  final SsReopenMemory _keeps;
 
   /// Not the zeros of a stream opened again (app BUG-835).
   @override
@@ -791,10 +781,16 @@ class _PlayerSubtitlePort implements SsSubtitlePort {
   Stream<bool> get playingChanges => _player.stream.playing;
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() {
+    _keeps.askedToPlay(true);
+    return _player.play();
+  }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() {
+    _keeps.askedToPlay(false);
+    return _player.pause();
+  }
 
   @override
   Stream<List<String>> get subtitleLines => _player.stream.subtitle;
@@ -805,12 +801,13 @@ class _PlayerSubtitlePort implements SsSubtitlePort {
   @override
   Future<void> selectTrack(String id) async {
     final track = _player.state.tracks.subtitle.where((t) => t.id == id).firstOrNull;
-    if (track != null) await _player.setSubtitleTrack(track);
+    if (track != null) await _useSubtitle(_player, _keeps, track);
   }
 
   @override
-  Future<void> selectUri(String uri, {String? title}) => _player.setSubtitleTrack(SubtitleTrack.uri(uri, title: title));
+  Future<void> selectUri(String uri, {String? title}) =>
+      _useSubtitle(_player, _keeps, SubtitleTrack.uri(uri, title: title));
 
   @override
-  Future<void> selectNone() => _player.setSubtitleTrack(SubtitleTrack.no());
+  Future<void> selectNone() => _useSubtitle(_player, _keeps, SubtitleTrack.no());
 }

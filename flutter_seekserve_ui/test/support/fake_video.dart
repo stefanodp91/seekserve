@@ -10,9 +10,21 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 /// mpv as media_kit's player drives it, without mpv: `open()` stops the
 /// player, which then says 0:00 and automatic tracks, and comes back before
-/// the file is loaded ([loads]).
+/// the file is loaded ([loads]). What it is asked runs one at a time, in
+/// order: a track or a pause asked during `open()` waits for it.
 class FakeMpv extends Fake implements NativePlayer {
   final _said = _Said();
+  Future<void> _last = Future.value();
+  bool _disposed = false;
+
+  Future<void> _inTurn(FutureOr<void> Function() command) {
+    final done = _last.then((_) {
+      if (_disposed) throw AssertionError('[Player] has been disposed');
+      return command();
+    });
+    _last = done.then((_) {}, onError: (Object _) {});
+    return done;
+  }
 
   @override
   PlayerConfiguration get configuration => _said.configuration;
@@ -37,7 +49,10 @@ class FakeMpv extends Fake implements NativePlayer {
   final _observers = <String, Future<void> Function(String)>{};
 
   @override
-  Future<void> open(Playable playable, {bool play = true, bool synchronized = true}) async {
+  Future<void> open(Playable playable, {bool play = true, bool synchronized = true}) =>
+      _inTurn(() => _open(playable, play: play));
+
+  Future<void> _open(Playable playable, {required bool play}) async {
     final start = (playable as Media).start;
     asked.add('open ${formatDuration(start ?? Duration.zero)} ${play ? 'play' : 'pause'}');
     state = PlayerState(volume: state.volume);
@@ -70,6 +85,16 @@ class FakeMpv extends Fake implements NativePlayer {
     saysBuffering(false);
   }
 
+  /// The film is over: media_kit forgets the tracks and what was chosen.
+  void ends() {
+    saysPlaying(false);
+    state = state.copyWith(completed: true, tracks: const Tracks(), track: const Track());
+    _said.completedController.add(true);
+    _said.tracksController.add(state.tracks);
+    _said.trackController.add(state.track);
+    saysBuffering(false);
+  }
+
   void saysPlaying(bool playing) {
     state = state.copyWith(playing: playing);
     _said.playingController.add(playing);
@@ -88,22 +113,24 @@ class FakeMpv extends Fake implements NativePlayer {
   }
 
   @override
-  Future<void> playOrPause({bool notify = true, bool synchronized = true}) async => saysPlaying(!state.playing);
+  Future<void> playOrPause({bool notify = true, bool synchronized = true}) =>
+      _inTurn(() => saysPlaying(!state.playing));
 
   @override
-  Future<void> seek(Duration duration, {bool synchronized = true}) async => asked.add('seek ${formatDuration(duration)}');
+  Future<void> seek(Duration duration, {bool synchronized = true}) =>
+      _inTurn(() => asked.add('seek ${formatDuration(duration)}'));
 
   @override
-  Future<void> setAudioTrack(AudioTrack track, {bool synchronized = true}) async {
-    asked.add('audio ${track.id}');
-    _uses(state.track.copyWith(audio: track));
-  }
+  Future<void> setAudioTrack(AudioTrack track, {bool synchronized = true}) => _inTurn(() {
+        asked.add('audio ${track.id}');
+        _uses(state.track.copyWith(audio: track));
+      });
 
   @override
-  Future<void> setSubtitleTrack(SubtitleTrack track, {bool synchronized = true}) async {
-    asked.add('subtitle ${track.id}');
-    _uses(state.track.copyWith(subtitle: track));
-  }
+  Future<void> setSubtitleTrack(SubtitleTrack track, {bool synchronized = true}) => _inTurn(() {
+        asked.add('subtitle ${track.id}');
+        _uses(state.track.copyWith(subtitle: track));
+      });
 
   @override
   Future<void> setProperty(String property, String value, {bool waitForInitialization = true}) async {}
@@ -120,13 +147,16 @@ class FakeMpv extends Fake implements NativePlayer {
   }) async => _observers[property] = listener;
 
   @override
-  Future<void> play({bool synchronized = true}) async => saysPlaying(true);
+  Future<void> play({bool synchronized = true}) => _inTurn(() => saysPlaying(true));
 
   @override
-  Future<void> pause({bool synchronized = true}) async => saysPlaying(false);
+  Future<void> pause({bool synchronized = true}) => _inTurn(() => saysPlaying(false));
 
   @override
-  Future<void> dispose({bool synchronized = true}) => _said.dispose();
+  Future<void> dispose({bool synchronized = true}) => _inTurn(() {
+        _disposed = true;
+        return _said.dispose();
+      });
 }
 
 /// media_kit's own state and streams.

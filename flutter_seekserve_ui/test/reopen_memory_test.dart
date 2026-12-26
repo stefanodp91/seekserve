@@ -2,41 +2,61 @@ import 'package:flutter_seekserve_ui/flutter_seekserve_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
 
-SsReopenKept _kept(String audio, String subtitle, {bool play = true}) =>
-    (audio: AudioTrack(audio, null, null), subtitle: SubtitleTrack(subtitle, null, null), play: play);
+AudioTrack _audio(String id) => AudioTrack(id, null, null);
+SubtitleTrack _subtitle(String id) => SubtitleTrack(id, null, null);
 
 /// What a stream opened again keeps of the player before (app BUG-836, the
-/// code reviews): playing or not, the audio and subtitle tracks. media_kit's
-/// `open()` first stops the player, which then says it is paused; and it is on
-/// the automatic tracks until the new file lists its own, which can be long
-/// after `open()` came back.
+/// code reviews): the tracks chosen and playing or not, which the player does
+/// not say while it opens, nor after the end of the film.
 void main() {
-  test('a reopen takes what the player says now', () {
-    final memory = SsReopenMemory();
-    expect(memory.take(_kept('2', '3'), reopening: false), _kept('2', '3'));
+  group('the tracks', () {
+    test('none chosen: the ones of the file', () {
+      final memory = SsReopenMemory();
+      expect((memory.audio.id, memory.subtitle.id), ('auto', 'auto'));
+    });
+
+    test('the last chosen counts, an automatic one says nothing', () {
+      final memory = SsReopenMemory()
+        ..chosen(audio: _audio('2'), subtitle: _subtitle('3'))
+        ..chosen(audio: _audio('auto'), subtitle: _subtitle('no'))
+        ..chosen(audio: _audio('auto'), subtitle: _subtitle('auto'));
+      expect((memory.audio.id, memory.subtitle.id), ('2', 'no'));
+    });
+
+    test('they are in the list only once the file gave its own', () {
+      final film = Tracks(
+        audio: [...const Tracks().audio, _audio('1'), _audio('2')],
+        subtitle: [...const Tracks().subtitle, _subtitle('1')],
+      );
+      bool isIn(Tracks tracks, {AudioTrack? audio, SubtitleTrack? subtitle}) =>
+          (SsReopenMemory()..chosen(audio: audio, subtitle: subtitle)).isIn(tracks);
+
+      expect(isIn(film, audio: _audio('2'), subtitle: _subtitle('1')), isTrue);
+      expect(isIn(film), isTrue);
+      expect(isIn(film, subtitle: _subtitle('no')), isTrue);
+      expect(isIn(film, audio: _audio('3')), isFalse);
+      expect(isIn(film, subtitle: _subtitle('2')), isFalse);
+      final file = SubtitleTrack.uri('http://127.0.0.1:1/film.srt');
+      expect(isIn(film, subtitle: file), isTrue);
+      expect(isIn(const Tracks(), subtitle: file), isFalse);
+    });
   });
 
-  test('a reopen during another keeps what the first one took', () {
-    final memory = SsReopenMemory()..take(_kept('2', '3'), reopening: false);
-    expect(memory.take(_kept('auto', 'auto', play: false), reopening: true), _kept('2', '3'));
-  });
+  group('playing or not', () {
+    test('is what the player does', () {
+      final memory = SsReopenMemory()..reopens(playing: false, reopening: false);
+      expect(memory.play, isFalse);
+      expect((memory..reopens(playing: true, reopening: false)).play, isTrue);
+    });
 
-  test('before the file lists its tracks only the tracks are kept, not the pause', () {
-    final memory = SsReopenMemory()..take(_kept('2', '3'), reopening: false);
-    expect(
-      memory.take(_kept('auto', 'auto', play: false), reopening: false),
-      _kept('2', '3', play: false),
-    );
-  });
-
-  test('a track chosen since then counts, the other stays', () {
-    final memory = SsReopenMemory()..take(_kept('2', '3'), reopening: false);
-    expect(memory.take(_kept('auto', 'no'), reopening: false), _kept('2', 'no'));
-    expect(memory.take(_kept('1', 'auto'), reopening: true), _kept('1', 'no'));
-  });
-
-  test('a reopen during one this memory never saw takes the player', () {
-    final memory = SsReopenMemory();
-    expect(memory.take(_kept('auto', '1', play: false), reopening: true), _kept('auto', '1', play: false));
+    test('while it opens is what was asked, not what the player says', () {
+      final memory = SsReopenMemory()
+        ..reopens(playing: true, reopening: false)
+        ..reopens(playing: false, reopening: true);
+      expect(memory.play, isTrue);
+      expect((memory..askedToPlayOrPause()).play, isFalse);
+      expect((memory..reopens(playing: true, reopening: true)).play, isFalse);
+      expect((memory..askedToPlay(true)).play, isTrue);
+    });
   });
 }

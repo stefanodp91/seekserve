@@ -18,7 +18,7 @@
 - The code of a torrent (its info hash) is `<id>` in every line, whatever its level: with it anybody can look the title
   up. With more torrents than one, a line no longer tells which it speaks of: ask the engine for their status.
 - The player's messages too (`ssRedactPlayerLog`): a request that names the stream without its host is `<url>`, a code
-  `<id>`, the name a film gives itself or its tracks `<text>`.
+  `<id>`, the name a film gives itself, its editions or its tracks `<text>`, with all else its tags say.
 
 ### Added — An app can draw the player's controls (app #553, #575)
 
@@ -35,8 +35,12 @@
 - The menus tick the track mpv uses, also before anybody chooses; a subtitle file mpv has read is there once.
 - `initialSubtitle` waits for a file that `torrentFiles` lists only later.
 - Two jumps close to each other kept the default audio and subtitles in place of those chosen, when the second came
-  before the file had listed its tracks: a player on an automatic track says nothing of what was chosen
-  (`SsReopenMemory`). A subtitle turned off while the stream opens again stays off.
+  before the file had listed its tracks: a player on an automatic track says nothing of what was chosen, nor does one at
+  the end of the film (`SsReopenMemory`). They come back however long the file takes to list them: it was 15 seconds.
+- What the person does while the stream opens again counts: a subtitle turned off stays off, one of a file too, and a pause
+  stays through the next jump.
+- A subtitle of a file goes back after the film has listed its own tracks: added before, mpv gave it the number of one of
+  them, and the next choice could be another track.
 - With another `streamUrl` the controls say nothing of the film before while the new one opens, or does not answer.
 
 ### Fixed — No engine without the proxy it was asked for (app #596)
