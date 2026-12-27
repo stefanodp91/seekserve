@@ -8,6 +8,7 @@
   player's own controls. An app that gives none sees no change.
 - `SsPlayerControls.volume` and `setVolume`, for the player's own controls as well. The volume stays when the player opens
   a new media_kit player; `SsVideoPlayer.volume` keeps it over the player's widget.
+- `SubtitleText` is exported with the steps of its size, for an app that previews the subtitles as the film shows them.
 
 ### Changed — 0.6.0 with the fixes of `dev` that it did not have
 

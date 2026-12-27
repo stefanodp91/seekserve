@@ -286,7 +286,7 @@ Widget player(String url) => SsVideoPlayer(
     );
 ```
 
-[SsPlayerControls](../flutter_seekserve_ui/lib/src/player/ss_player_controls_api.dart) lists what there is to read and to ask. Use `phase` and `error` for a stream that does not answer, `wait` for a hold of the host, and `setBottomInset` to keep the subtitles above a bar. `subtitleScale` sizes the film's subtitles and the host's line here too, by the same steps; without it they keep the size they had.
+[SsPlayerControls](../flutter_seekserve_ui/lib/src/player/ss_player_controls_api.dart) lists what there is to read and to ask. Use `phase` and `error` for a stream that does not answer, `wait` for a hold of the host, and `setBottomInset` to keep the subtitles above a bar. `subtitleScale` sizes the film's subtitles and the host's line here too, by the same steps; without it they keep the size they had. `SubtitleText` with a `percent` draws the preview of a size as the film shows it; `subtitlePercent`, `subtitleStep`, `minSubtitlePercent` and `maxSubtitlePercent` are its steps.
 
 `controls.volume` and `controls.setVolume` are the film's volume, from 0 to `SsPlayerControls.maxVolume`. To keep it from one player to the next, pass your own `ValueNotifier<double>` as `SsVideoPlayer.volume`: the host owns and disposes it.
 
