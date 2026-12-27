@@ -66,6 +66,11 @@ public:
     // the app's debug log (app BUG-238, DEC-660).
     std::int64_t requests(const TorrentId& id, FileIndex fi) const;
 
+    // The bytes of bodies this server's sockets took, of every connection
+    // since it was made: it grows at each write, even of part of a chunk,
+    // and never goes down (app #587). Not headers, nor the text of an error.
+    std::int64_t body_bytes_sent() const;
+
     // Whether a client that asked for the bytes of a stream is still connected.
     bool has_reader(const TorrentId& id, FileIndex fi) const;
 
@@ -136,6 +141,8 @@ private:
     std::unordered_map<std::string, std::int64_t> requests_;
 
     std::shared_ptr<Connections> connections_ = std::make_shared<Connections>();
+
+    std::atomic<std::int64_t> body_bytes_sent_{0};
 
     std::atomic<std::uint16_t> port_{0};
     std::atomic<bool> running_{false};

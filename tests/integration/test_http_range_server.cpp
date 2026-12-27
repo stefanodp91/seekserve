@@ -176,6 +176,24 @@ TEST_F(HttpRangeServerTest, ItCountsTheRequestsOfAStream) {
     EXPECT_EQ(server_->requests("other", 0), 0);
 }
 
+// The bytes of the bodies only, of every connection together (app #587).
+TEST_F(HttpRangeServerTest, ItCountsTheBytesOfTheBodiesItSent) {
+    // The client has the last byte a moment before the server counts it.
+    auto counts = [&](std::int64_t bytes) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (server_->body_bytes_sent() < bytes && std::chrono::steady_clock::now() < until) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return server_->body_bytes_sent() == bytes;
+    };
+    do_get("/stream/abc123/0?token=testtoken", "bytes=0-99");
+    EXPECT_TRUE(counts(100)) << server_->body_bytes_sent();
+    do_head("/stream/abc123/0?token=testtoken");
+    do_get("/stream/nobody/0?token=testtoken");
+    do_get("/stream/abc123/0?token=testtoken", "bytes=50-69");
+    EXPECT_TRUE(counts(120)) << "a head or an error counted too: " << server_->body_bytes_sent();
+}
+
 TEST_F(HttpRangeServerTest, HeadReturnsAcceptRanges) {
     auto res = do_head("/stream/abc123/0?token=testtoken");
 

@@ -272,6 +272,45 @@ TEST_F(HttpRangeServerLimitsTest, AReaderLeftBehindThatStopsReadingIsClosed) {
     EXPECT_FALSE(closed_by_server(new_reader));
 }
 
+// What tells a device that is gone from one that reads (app #587): with the
+// client stopped, connected as it is, the count stands still, and it is what
+// the socket took, not whole chunks.
+TEST_F(HttpRangeServerLimitsTest, TheBytesSentStandStillWithAClientThatStoppedReading) {
+    start_server(ServerConfig{});
+    auto reader = connect();
+    std::string req = "GET " + kTarget + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    net::write(reader, net::buffer(req));
+
+    auto settled = [&] {
+        for (std::int64_t before = -1;;) {
+            auto now = server_->body_bytes_sent();
+            if (now == before) return now;
+            before = now;
+            std::this_thread::sleep_for(500ms);
+        }
+    };
+    ASSERT_TRUE(eventually([&] { return server_->body_bytes_sent() > 0; }));
+    const auto stopped = settled();
+    ASSERT_LT(stopped, kFileSize) << "the client's buffers took the whole file";
+    EXPECT_EQ(server_->active_connections(), 1);
+
+    // It reads again: the count goes on.
+    std::vector<char> some(1024 * 1024);
+    net::read(reader, net::buffer(some));
+    ASSERT_TRUE(eventually([&] { return server_->body_bytes_sent() > stopped; }));
+    const auto counted = settled();
+    ASSERT_LT(counted, kFileSize);
+
+    // What the client gets in all is what was counted.
+    server_->stop();
+    std::string got(some.begin(), some.end());
+    boost::system::error_code ec;
+    net::read(reader, net::dynamic_buffer(got), ec);
+    const auto head = got.find("\r\n\r\n");
+    ASSERT_NE(head, std::string::npos);
+    EXPECT_EQ(static_cast<std::int64_t>(got.size() - head - 4), counted);
+}
+
 // Without a stale_reader_timeout a reader left behind waits as before.
 TEST_F(HttpRangeServerLimitsTest, AReaderLeftBehindStaysWithoutAStaleReaderTimeout) {
     start_server(ServerConfig{});

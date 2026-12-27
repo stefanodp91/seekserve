@@ -491,6 +491,7 @@ Normal streaming and control endpoints listen on loopback. A share creates a sep
 - `ss_open_share` exposes the selected torrent file. It returns `404` on the share URL while the file is no longer the active reader.
 - `ss_open_file_share` accepts an absolute path to a regular file inside `save_path` after resolving links and parent components.
 - `ss_open_share_with_subtitles` and `ss_open_file_share_with_subtitles` accept a subtitle track. Supported MP4 and Matroska inputs are served as Matroska with a default text track. Unsupported inputs retain the original stream.
+- `ss_get_share_activity` returns `bytes_sent`, the bytes of the file that the share's connections took so far. Two equal answers mean that the device read nothing in between: gone, paused, playing what it already has, or waiting for pieces.
 - `ss_get_share_subtitles` returns `pending`, `ready` or `unsupported` with a reason. `ss_close_share` ends the share and its connections. Stopping the servers also closes shares.
 
 ```json

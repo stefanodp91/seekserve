@@ -1512,6 +1512,13 @@ Result<SeekServeEngine::ShareSubtitles> SeekServeEngine::share_subtitles(const s
     return ShareSubtitles{rebuilt->state(), rebuilt->reason()};
 }
 
+Result<SeekServeEngine::ShareActivity> SeekServeEngine::share_activity(const std::string& share_id) {
+    std::lock_guard lock(shares_mu_);
+    auto it = shares_.find(share_id);
+    if (it == shares_.end()) return make_error_code(errc::file_not_found);
+    return ShareActivity{it->second.server->body_bytes_sent()};
+}
+
 void SeekServeEngine::renew_streams() {
     std::vector<TorrentId> ids;
     {

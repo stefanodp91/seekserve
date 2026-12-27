@@ -1247,6 +1247,36 @@ TEST_F(CApiTest, AFileShareWithSubtitlesSaysWhereTheyAre) {
 }
 
 
+// What the share's device took (app #587), as JSON with a number and nothing
+// that says who or what. Offline: no torrent.
+TEST_F(CApiTest, AShareSaysHowManyBytesItsDeviceTook) {
+    char* out = nullptr;
+    EXPECT_EQ(ss_get_share_activity(nullptr, "x", &out), SS_ERR_INVALID_ARG);
+    auto config = make_config();
+    SeekServeEngine* engine = ss_engine_create(config.c_str());
+    ASSERT_NE(engine, nullptr);
+    EXPECT_EQ(ss_get_share_activity(engine, nullptr, &out), SS_ERR_INVALID_ARG);
+    EXPECT_EQ(ss_get_share_activity(engine, "x", nullptr), SS_ERR_INVALID_ARG);
+    uint16_t port = 0;
+    ASSERT_EQ(ss_start_server(engine, 0, &port), SS_OK);
+    auto film = tmp_dir_ + "/film.mkv";
+    { std::ofstream(film, std::ios::binary) << std::string(1000, 'f'); }
+    ASSERT_EQ(ss_open_file_share(engine, film.c_str(), "127.0.0.1", "127.0.0.1", &out), SS_OK);
+    auto share_id = nlohmann::json::parse(out)["share_id"].get<std::string>();
+    ss_free_string(out);
+
+    ASSERT_EQ(ss_get_share_activity(engine, share_id.c_str(), &out), SS_OK);
+    EXPECT_STREQ(out, R"({"bytes_sent":0})");
+    ss_free_string(out);
+
+    ASSERT_EQ(ss_close_share(engine, share_id.c_str()), SS_OK);
+    out = nullptr;
+    EXPECT_EQ(ss_get_share_activity(engine, share_id.c_str(), &out), SS_ERR_NOT_FOUND);
+    EXPECT_EQ(out, nullptr);
+    ss_engine_destroy(engine);
+}
+
+
 // How much the engine shares while it downloads (app DEC-996): the three
 // gears, and nothing else.
 TEST_F(CApiTest, UploadGearTakesOnlyTheThreeGears) {

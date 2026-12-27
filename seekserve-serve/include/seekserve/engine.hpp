@@ -163,6 +163,15 @@ public:
     };
     Result<ShareSubtitles> share_subtitles(const std::string& share_id);
 
+    // What a share's device has read (app #587): two answers with the same
+    // number mean that it took nothing in between. A connection tells less,
+    // since a device without power keeps its own. errc::file_not_found for a
+    // share that is not open.
+    struct ShareActivity {
+        std::int64_t bytes_sent = 0;  // HttpRangeServer::body_bytes_sent
+    };
+    Result<ShareActivity> share_activity(const std::string& share_id);
+
     // Proxy configuration (runtime update via apply_settings)
     void set_proxy(const ProxyConfig& proxy);
 

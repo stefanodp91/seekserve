@@ -333,6 +333,10 @@ std::int64_t HttpRangeServer::requests(const TorrentId& id, FileIndex fi) const 
     return it == requests_.end() ? 0 : it->second;
 }
 
+std::int64_t HttpRangeServer::body_bytes_sent() const {
+    return body_bytes_sent_.load(std::memory_order_relaxed);
+}
+
 bool HttpRangeServer::has_reader(const TorrentId& id, FileIndex fi) const {
     const auto key = id + "/" + std::to_string(fi);
     std::lock_guard lock(connections_->mu);
@@ -612,6 +616,17 @@ void HttpRangeServer::handle_connection(tcp::socket& socket) {
             return;
         }
 
+        // Counted as the socket takes them, not once a chunk is through: a
+        // client that reads slowly shows that it reads (app #587).
+        auto write_body = [&](const std::vector<std::uint8_t>& data) {
+            std::size_t sent = 0;
+            while (sent < data.size() && !write_ec) {
+                auto n = stream.write_some(net::buffer(data) + sent, write_ec);
+                sent += n;
+                body_bytes_sent_.fetch_add(static_cast<std::int64_t>(n), std::memory_order_relaxed);
+            }
+        };
+
         // Stream body data directly via Asio
         const std::int64_t last_offset = start_offset + length - 1;
         std::int64_t offset = start_offset;
@@ -699,7 +714,7 @@ void HttpRangeServer::handle_connection(tcp::socket& socket) {
             auto& data = read_result.value();
             auto bytes_read = static_cast<std::int64_t>(data.size());
 
-            net::write(stream, net::buffer(data.data(), data.size()), write_ec);
+            write_body(data);
             if (write_ec) {
                 logger::debug("HttpRangeServer: body write error: {}", write_ec.message());
                 return;

@@ -254,6 +254,10 @@ ss_error_t ss_open_file_share_with_subtitles(SeekServeEngine* engine, const char
 ss_error_t ss_get_share_subtitles(SeekServeEngine* engine, const char* share_id,
                                   char** out_json);
 
+// The bytes of the file its device took so far: {"bytes_sent": <integer>}
+ss_error_t ss_get_share_activity(SeekServeEngine* engine, const char* share_id,
+                                 char** out_json);
+
 // Close it and its connections
 ss_error_t ss_close_share(SeekServeEngine* engine, const char* share_id);
 ```
@@ -278,6 +282,14 @@ rebuilt on the fly with them as its default text track, an MP4 as a Matroska fil
 without NUL; at most 20000 cues of 2048 bytes each and 4 MiB in all. Anything else is
 `SS_ERR_INVALID_ARG`, before anything opens. The state is `pending` while the head and the index of
 the file are not on the device; asked then, it tries the file at once, without waiting.
+
+`ss_get_share_activity` tells whether the device still reads (app #587), for a share opened in any of
+the four ways: a device without power keeps its connection, so a connection says little. `bytes_sent`
+grows at each write to any of the share's connections and never goes down while the share is open;
+two answers with the same number mean that the device took nothing in between. So does a device that
+is paused, that plays what it already has, or that waits for pieces still to download: leave it time
+before calling it gone. The bytes are those the system's send buffer took, so the number can grow a
+little after the device has gone. `SS_ERR_NOT_FOUND` for a share that is not open.
 
 ## Event Callback
 

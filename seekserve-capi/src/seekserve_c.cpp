@@ -386,6 +386,17 @@ ss_error_t ss_get_share_subtitles(SeekServeEngine* engine, const char* share_id,
     });
 }
 
+ss_error_t ss_get_share_activity(SeekServeEngine* engine, const char* share_id, char** out_json) {
+    if (!engine || !share_id || !out_json) return SS_ERR_INVALID_ARG;
+    return guarded("ss_get_share_activity", [&]() -> ss_error_t {
+        auto result = engine->share_activity(share_id);
+        if (!result) return map_error(result.error());
+        json out = {{"bytes_sent", result.value().bytes_sent}};
+        *out_json = alloc_string(out.dump());
+        return *out_json ? SS_OK : SS_ERR_IO;
+    });
+}
+
 ss_error_t ss_close_share(SeekServeEngine* engine, const char* share_id) {
     if (!engine || !share_id) return SS_ERR_INVALID_ARG;
 

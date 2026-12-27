@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added — Whether the device of a share still reads (app #587)
+
+- `ss_get_share_activity` (`share_activity`): the bytes of the file that the device of a share took so far, over all its
+  connections, counted at each write. A TV without power keeps its connection; with this an app sees that it reads no
+  more. The answer has the number only: no address, name or token.
+
 ### Fixed — The last lines of a long subtitle in large letters (app #618)
 
 - A cue taller than its room, with the letters of the phone and of the player both at 200%, lost its last lines. It is now

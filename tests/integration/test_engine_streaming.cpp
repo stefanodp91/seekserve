@@ -497,6 +497,27 @@ TEST_F(EngineShareTest, ClosingAShareLeavesThePlayersStream) {
     EXPECT_EQ(body[0], static_cast<char>(3 * kPiece * 31 + 7));
 }
 
+// How the app knows whether the device still reads (app #587): the bytes of
+// its share alone, whatever the player reads, also after the file is selected
+// again.
+TEST_F(EngineShareTest, AShareCountsTheBytesItsDeviceTook) {
+    auto share = engine_->open_share(id_, 0, "127.0.0.1", "127.0.0.1");
+    ASSERT_TRUE(share);
+    auto sent = [&] { return engine_->share_activity(share.value().id).value().bytes_sent; };
+    http_get(engine_->get_stream_url(id_, 0).value(), "bytes=0-99");
+    EXPECT_EQ(sent(), 0) << "the player's bytes counted as the device's";
+    http_get(share.value().url, "bytes=0-99");
+    EXPECT_EQ(sent(), 100);
+    ASSERT_TRUE(engine_->select_file(id_, 0));
+    EXPECT_EQ(sent(), 100);
+    http_get(share.value().url, "bytes=0-49");
+    EXPECT_EQ(sent(), 150);
+
+    ASSERT_TRUE(engine_->close_share(share.value().id));
+    EXPECT_EQ(engine_->share_activity(share.value().id).error(),
+              make_error_code(errc::file_not_found));
+}
+
 TEST_F(EngineShareTest, StoppingTheServersClosesTheShares) {
     auto share = engine_->open_share(id_, 0, "127.0.0.1", "127.0.0.1");
     ASSERT_TRUE(share);
@@ -577,6 +598,13 @@ TEST_F(EngineShareTest, AShareWithSubtitlesOfAFileThatIsNoMatroskaServesItAsItIs
     EXPECT_EQ(engine_->share_subtitles(id).value().state, SubtitleShareState::unsupported)
         << "the new stream is wrapped again, and tried at once";
     check();
+}
+
+TEST_F(EngineShareTest, AShareWithSubtitlesCountsTheBytesItsDeviceTook) {
+    auto share = engine_->open_share(id_, 0, "127.0.0.1", "127.0.0.1", two_lines());
+    ASSERT_TRUE(share);
+    http_get(share.value().url, "bytes=0-99");
+    EXPECT_EQ(engine_->share_activity(share.value().id).value().bytes_sent, 100);
 }
 
 TEST_F(EngineShareTest, OnlyAShareWithSubtitlesHasTheirState) {
@@ -723,6 +751,22 @@ TEST_F(EngineFileShareTest, AnMp4ShareWithSubtitlesServesAMatroskaFile) {
     auto subtitles = engine_->share_subtitles(share.value().id);
     ASSERT_TRUE(subtitles);
     EXPECT_EQ(subtitles.value().state, SubtitleShareState::ready);
+}
+
+// The same count for a file of no torrent, with subtitles or without, even
+// where the TV gets a rebuilt file (app #587).
+TEST_F(EngineFileShareTest, AFileShareCountsTheBytesItsDeviceTook) {
+    auto film = (dir_ / "engine" / "Film (2024)" / "sintel.mkv").string();
+    fs::copy_file(std::string(SEEKSERVE_FIXTURE_DIR) + "/subtitles_base.mkv", film);
+    for (const auto& lines : {std::shared_ptr<const SubtitleTrack>{}, two_lines()}) {
+        auto share = engine_->open_file_share(film, "127.0.0.1", "127.0.0.1", lines);
+        ASSERT_TRUE(share) << share.error().message();
+        auto reply = http_get(share.value().url, "bytes=0-");
+        auto body = reply.size() - reply.find("\r\n\r\n") - 4;
+        ASSERT_GE(body, fs::file_size(film));
+        EXPECT_EQ(engine_->share_activity(share.value().id).value().bytes_sent,
+                  static_cast<std::int64_t>(body));
+    }
 }
 
 TEST_F(EngineFileShareTest, AFileShareServesNoOtherAddressAndEndsWithTheServers) {

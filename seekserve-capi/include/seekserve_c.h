@@ -356,6 +356,19 @@ __attribute__((visibility("default")))
 ss_error_t ss_get_share_subtitles(SeekServeEngine* engine, const char* share_id,
                                   char** out_json);
 
+/* Whether the device of a share still reads it (app #587). out_json:
+ * {"bytes_sent": <integer>}: the bytes of the file the device's connections
+ * took since the share was opened, counted at each write, all connections
+ * together; it never goes down. The app compares two answers: the same number
+ * means that the device read nothing in between. That is so for one that is
+ * gone, and also for one that is paused, that plays what it already has, or
+ * that waits for pieces still to download. "Took" is by the system's send
+ * buffer, so a device that has just gone can leave a last growth behind it.
+ * Freed with ss_free_string. SS_ERR_NOT_FOUND for a share that is not open. */
+__attribute__((visibility("default")))
+ss_error_t ss_get_share_activity(SeekServeEngine* engine, const char* share_id,
+                                 char** out_json);
+
 /* Closes a share and the connections it has; SS_ERR_NOT_FOUND for a share
  * that is not open. */
 __attribute__((visibility("default")))
