@@ -164,7 +164,7 @@ void main() {
       final scale = ValueNotifier<double>(2);
       addTearDown(scale.dispose);
       await shown(tester, scale, text: 2);
-      final usual = tester.getSize(find.byType(SubtitleText));
+      final usual = tester.getRect(find.byType(SubtitleText));
       host.showLine(long);
       for (final covered in [0.0, 120.0]) {
         controls.setBottomInset(covered);
@@ -178,8 +178,33 @@ void main() {
       controls.setBottomInset(0);
       host.showLine('A line');
       await tester.pump();
-      expect(tester.getSize(find.byType(SubtitleText)), usual, reason: 'one that has room keeps its size');
+      expect(tester.getRect(find.byType(SubtitleText)), usual, reason: 'one that has room keeps its size');
     });
+
+    for (final (text, covered) in [(1.3, 120.0), (2.0, 0.0), (2.0, 120.0)]) {
+      testWidgets('never goes down as the viewer asks for more: text ×$text, $covered covered', (tester) async {
+        const long = 'Somebody that you hold very dear to you\nor maybe a kindred spirit you have lost';
+        final scale = ValueNotifier<double>(minSubtitlePercent / 100);
+        addTearDown(scale.dispose);
+        await shown(tester, scale, text: text);
+        controls.setBottomInset(covered);
+        host.showLine(long);
+        final line = find.byWidgetPredicate((w) => w is RichText && w.text.toPlainText() == long);
+        var last = 0.0;
+        for (var percent = minSubtitlePercent; percent <= maxSubtitlePercent; percent += subtitleStep) {
+          scale.value = percent / 100;
+          await tester.pump();
+          final letters = tester.widget<RichText>(line);
+          final drawn = letters.textScaler.scale(letters.text.style!.fontSize!) *
+              tester.getRect(line).height /
+              tester.getSize(line).height;
+          // Flutter rounds the height of each line.
+          expect(drawn, greaterThan(last - 0.5), reason: 'at $percent%');
+          expect(_roomOf(tester, long).whole, isTrue, reason: 'at $percent%');
+          last = drawn;
+        }
+      });
+    }
   });
 
   group('the volume', () {
