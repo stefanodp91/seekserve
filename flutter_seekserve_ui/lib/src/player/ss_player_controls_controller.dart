@@ -129,9 +129,20 @@ class SsPlayerControlsController implements SsPlayerControls {
   @override
   void setVolume(double level) => volume.value = level.clamp(0, SsPlayerControls.maxVolume);
 
+  /// The volume last asked of [_volumePlayer]: what it says itself comes later,
+  /// after what it still has to do.
+  double? _volumeAsked;
+  Player? _volumePlayer;
+
   void _tellVolume() {
     final player = _player;
-    if (player == null || player.state.volume == volume.value) return;
+    if (player == null) return;
+    if (!identical(player, _volumePlayer)) {
+      _volumePlayer = player;
+      _volumeAsked = player.state.volume;
+    }
+    if (_volumeAsked == volume.value) return;
+    _volumeAsked = volume.value;
     unawaited(player.setVolume(volume.value));
   }
 

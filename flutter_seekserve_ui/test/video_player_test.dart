@@ -41,32 +41,38 @@ void main() {
     ValueNotifier<double>? subtitleScale,
     ValueNotifier<double>? volume,
     TextScaler textScaler = TextScaler.noScaling,
+    String? fontFamily,
   }) async {
-    await tester.pumpWidget(Directionality(
-      textDirection: TextDirection.ltr,
-      child: MediaQuery(
-        data: MediaQueryData(size: const Size(844, 390), textScaler: textScaler),
-        child: SsVideoPlayer(
-          streamUrl: url,
-          subtitleScale: subtitleScale,
-          volume: volume,
-          unstickAfter: _stuckAfter,
-          initialSubtitle: initialSubtitle,
-          torrentFiles: files,
-          pauseInBackground: true,
-          onSubtitleHost: onHost,
-          streamUrlBuilder: (index) => 'http://127.0.0.1:1/stream/film/$index',
-          createVideo: () {
-            videos.add(FakeVideo());
-            return videos.last;
-          },
-          controlsBuilder: (context, given) {
-            controls = given;
-            return const SizedBox.expand();
-          },
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: MediaQuery(
+          data: MediaQueryData(size: const Size(844, 390), textScaler: textScaler),
+          child: DefaultTextStyle(
+            style: TextStyle(fontFamily: fontFamily),
+            child: SsVideoPlayer(
+              streamUrl: url,
+              subtitleScale: subtitleScale,
+              volume: volume,
+              unstickAfter: _stuckAfter,
+              initialSubtitle: initialSubtitle,
+              torrentFiles: files,
+              pauseInBackground: true,
+              onSubtitleHost: onHost,
+              streamUrlBuilder: (index) => 'http://127.0.0.1:1/stream/film/$index',
+              createVideo: () {
+                videos.add(FakeVideo());
+                return videos.last;
+              },
+              controlsBuilder: (context, given) {
+                controls = given;
+                return const SizedBox.expand();
+              },
+            ),
+          ),
         ),
       ),
-    ));
+    );
     await tester.pump(FakeMpv.opening * 2);
   }
 
@@ -97,12 +103,12 @@ void main() {
 
   /// mpv stands on a seek until the stream opens again.
   void stands() => mpv().properties.addAll(const {
-        'pause': 'no',
-        'core-idle': 'yes',
-        'paused-for-cache': 'no',
-        'vo-configured': 'yes',
-        'current-vo': 'gpu',
-      });
+    'pause': 'no',
+    'core-idle': 'yes',
+    'paused-for-cache': 'no',
+    'vo-configured': 'yes',
+    'current-vo': 'gpu',
+  });
 
   /// What the player was asked since it opened the stream last.
   List<String> askedSinceOpened() {
@@ -135,6 +141,16 @@ void main() {
       scale.value = 2;
       await tester.pump();
       expect(drawn(tester), 40);
+      await leave(tester);
+    });
+
+    testWidgets('have the letters of the app, as the preview of their size', (tester) async {
+      final scale = ValueNotifier<double>(1);
+      addTearDown(scale.dispose);
+      await show(tester, subtitleScale: scale, fontFamily: 'An app');
+      await loads(tester);
+      await says(tester, 'A line');
+      expect(tester.widget<Text>(find.text('A line')).style?.fontFamily, 'An app');
       await leave(tester);
     });
 

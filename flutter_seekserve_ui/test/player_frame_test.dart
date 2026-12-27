@@ -32,6 +32,12 @@ class _AppControlsState extends State<_AppControls> {
 
 const _film = Key('film');
 
+/// media_kit says the new volume only once mpv has it.
+class _LatePlayer extends FakePlayer {
+  @override
+  Future<void> setVolume(double volume) async => asked.add('volume ${volume.round()}');
+}
+
 double? _sizeOf(WidgetTester tester, String line) => tester
     .widget<RichText>(find.byWidgetPredicate((w) => w is RichText && w.text.toPlainText() == line))
     .text
@@ -156,6 +162,15 @@ void main() {
       controls.attach(second, SsPlayerTimeline(), SsSubtitleHostController(FakePlayerPort(second)));
       expect(second.asked, ['volume 40']);
       expect(controls.volume.value, 40);
+    });
+
+    test('is asked again of a player that has not got to it yet', () {
+      final player = _LatePlayer();
+      SsPlayerControlsController()
+        ..attach(player, SsPlayerTimeline(), SsSubtitleHostController(FakePlayerPort(player)))
+        ..setVolume(0)
+        ..setVolume(100);
+      expect(player.asked, ['volume 0', 'volume 100']);
     });
 
     test('stays between nothing and all', () {

@@ -58,6 +58,8 @@ SubtitleViewConfiguration _filmSubtitles(
     padding: padding,
     style: usual.style.copyWith(
       fontSize: subtitleFontSize(context, subtitlePercent(scale)),
+      // media_kit's style takes nothing from around it: the preview does.
+      fontFamily: DefaultTextStyle.of(context).style.fontFamily,
     ),
     // Once, as the host's line does.
     textScaler: MediaQuery.maybeTextScalerOf(context) ?? TextScaler.noScaling,
