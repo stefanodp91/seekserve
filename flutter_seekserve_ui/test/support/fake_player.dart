@@ -140,6 +140,12 @@ class FakePlayer implements Player {
   }
 
   @override
+  Future<void> setVolume(double volume) async {
+    asked.add('volume ${volume.round()}');
+    state = state.copyWith(volume: volume);
+  }
+
+  @override
   Future<void> dispose() async => asked.add('dispose');
 
   @override

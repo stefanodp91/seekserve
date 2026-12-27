@@ -2,9 +2,9 @@ part of 'ss_player_overlay.dart';
 
 /// Volume is independent of the movie timeline and never queues a seek.
 class _Volume extends StatefulWidget {
-  final Player player;
+  final SsPlayerControls controls;
   final Color accent;
-  const _Volume(this.player, this.accent);
+  const _Volume(this.controls, this.accent);
   @override
   State<_Volume> createState() => _VolumeState();
 }
@@ -15,15 +15,14 @@ class _VolumeState extends State<_Volume> {
   void _set(double level) {
     final value = level.clamp(0.0, 100.0);
     if (value > 0) _restore = value;
-    unawaited(widget.player.setVolume(value));
+    widget.controls.setVolume(value);
   }
 
   @override
-  Widget build(BuildContext context) => StreamBuilder<double>(
-    stream: widget.player.stream.volume,
-    initialData: widget.player.state.volume,
-    builder: (context, snapshot) {
-      final value = _drag ?? (snapshot.data ?? 100).clamp(0.0, 100.0);
+  Widget build(BuildContext context) => ValueListenableBuilder<double>(
+    valueListenable: widget.controls.volume,
+    builder: (context, volume, _) {
+      final value = _drag ?? volume;
       final muted = value == 0;
       final it = _italian(context);
       String percent(double v) => '${v.round()}%';

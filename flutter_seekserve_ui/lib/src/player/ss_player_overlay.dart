@@ -233,7 +233,6 @@ class _PlayerOverlayState extends State<SsPlayerOverlay> {
         ),
     ];
     final title = _trackLabel(audio, subs);
-    final player = widget.player;
     _sheetStyle.value = (accent: _accent, scale: widget.subtitleScale);
     final route = PageRouteBuilder<void>(
       opaque: false,
@@ -248,7 +247,7 @@ class _PlayerOverlayState extends State<SsPlayerOverlay> {
           accent: style.accent,
           groups: groups,
           subtitleScale: subs ? style.scale : null,
-          volume: _Volume(player, style.accent),
+          volume: _Volume(controls, style.accent),
           done: () => Navigator.pop(ctx),
         ),
       ),

@@ -59,6 +59,13 @@ abstract interface class SsPlayerControls {
   /// The engine's status, as the app gives it.
   ValueListenable<TorrentStatus?> get torrentStatus;
 
+  /// How loud the film is, from 0 to [maxVolume]. It stays through each new
+  /// media_kit player.
+  ValueListenable<double> get volume;
+
+  /// The film at its own volume.
+  static const double maxVolume = 100;
+
   /// ▶ or ⏸. During a hold of the host it is the person's real pause, or
   /// back to waiting, and the film is never let go.
   void playOrPause();
@@ -75,6 +82,10 @@ abstract interface class SsPlayerControls {
 
   /// Chooses an option of [subtitles].
   void selectSubtitle(String id);
+
+  /// Makes the film as loud as [level], kept within 0 and [maxVolume]. It is
+  /// the film's volume, not the phone's.
+  void setVolume(double level);
 
   /// A way out of [wait]: its own work, then the person's pause ends if the
   /// way out puts the wait back to work ([SsHoldAction.backToWaiting]).

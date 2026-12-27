@@ -123,6 +123,11 @@ class SsVideoPlayer extends StatefulWidget {
   /// If omitted, the choice lasts for the lifetime of this player state.
   final ValueNotifier<double>? subtitleScale;
 
+  /// The film's volume, from 0 to [SsPlayerControls.maxVolume]. The host owns
+  /// and disposes the notifier, the same one as long as this player is there.
+  /// If omitted, the choice lasts for the lifetime of this player state.
+  final ValueNotifier<double>? volume;
+
   /// Subtitle choices the host adds after the tracks and the files.
   final List<SsExtraSubtitle> extraSubtitles;
 
@@ -175,8 +180,9 @@ class SsVideoPlayer extends StatefulWidget {
   /// default, for the player's own. The player then draws only the film and
   /// its subtitles: no circle, no panel of a wait, no error and no words,
   /// not even before there is a film ([SsPlayerControls.phase]). [title],
-  /// [onBack], [topBarActions], [isFullscreen], [onFullscreenToggle],
-  /// [showStreamUrl] and [subtitleScale] are then the app's own business.
+  /// [onBack], [topBarActions], [isFullscreen], [onFullscreenToggle]
+  /// and [showStreamUrl] are then the app's own business. [subtitleScale]
+  /// still sizes the subtitles, when the app gives one.
   final SsPlayerControlsBuilder? controlsBuilder;
 
   /// Makes the video of each player, for a test without mpv.
@@ -209,6 +215,7 @@ class SsVideoPlayer extends StatefulWidget {
     this.showStreamUrl = true,
     this.topBarActions = const [],
     this.subtitleScale,
+    this.volume,
     this.extraSubtitles = const [],
     this.selectedExtraSubtitleId,
     this.onExtraSubtitleSelected,
@@ -256,7 +263,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
   Map<String, String> _subtitleFiles = const {};
 
   /// What the controls read and ask, over each player this widget opens.
-  late final _controls = SsPlayerControlsController(_controlsConfig());
+  late final _controls = SsPlayerControlsController(_controlsConfig(), widget.volume);
   bool _noVideoFrames = false;
 
   /// Takes away an error of the current [_player] that the video got over
@@ -735,9 +742,11 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
                 video,
                 bottomInset: _controls.bottomInset,
                 subtitles: widget.selectedExtraSubtitleId == null,
+                subtitleScale: widget.subtitleScale,
               ),
         controls: _controls,
         host: _subtitleHost,
+        subtitleScale: widget.subtitleScale,
         builder: builder,
       );
     }

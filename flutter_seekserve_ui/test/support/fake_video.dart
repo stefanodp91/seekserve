@@ -133,6 +133,18 @@ class FakeMpv extends Fake implements NativePlayer {
       });
 
   @override
+  Future<void> setVolume(double volume, {bool synchronized = true}) => _inTurn(() {
+        asked.add('volume ${volume.round()}');
+        state = state.copyWith(volume: volume);
+      });
+
+  /// The film's own subtitle on now.
+  void saysSubtitle(String line) {
+    state = state.copyWith(subtitle: [line]);
+    _said.subtitleController.add([line]);
+  }
+
+  @override
   Future<void> setProperty(String property, String value, {bool waitForInitialization = true}) async {}
 
   @override

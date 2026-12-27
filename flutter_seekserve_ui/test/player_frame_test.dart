@@ -32,6 +32,12 @@ class _AppControlsState extends State<_AppControls> {
 
 const _film = Key('film');
 
+double? _sizeOf(WidgetTester tester, String line) => tester
+    .widget<RichText>(find.byWidgetPredicate((w) => w is RichText && w.text.toPlainText() == line))
+    .text
+    .style
+    ?.fontSize;
+
 void main() {
   group('the app\'s controls', () {
     late SsPlayerControlsController controls;
@@ -44,11 +50,16 @@ void main() {
       host = SsSubtitleHostController(FakePlayerPort(player));
     });
 
-    Future<void> show(WidgetTester tester, {bool film = true}) => tester.pumpWidget(MaterialApp(
+    Future<void> show(
+      WidgetTester tester, {
+      bool film = true,
+      ValueNotifier<double>? subtitleScale,
+    }) => tester.pumpWidget(MaterialApp(
           home: SsPlayerFrame(
             video: film ? const SizedBox.expand(key: _film) : null,
             controls: controls,
             host: film ? host : null,
+            subtitleScale: subtitleScale,
             builder: (context, controls) => _AppControls(controls),
           ),
         ));
@@ -89,6 +100,83 @@ void main() {
       await tester.tapAt(tester.getCenter(line));
       await tester.pump();
       expect(find.text('ready null 1'), findsOneWidget);
+    });
+  });
+
+  group('the size of the host\'s line', () {
+    late SsPlayerControlsController controls;
+    late SsSubtitleHostController host;
+
+    Future<double?> shown(WidgetTester tester, ValueNotifier<double>? scale) async {
+      final player = FakePlayer();
+      host = SsSubtitleHostController(FakePlayerPort(player));
+      controls = SsPlayerControlsController()..attach(player, SsPlayerTimeline(), host);
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(844, 390);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+        home: SsPlayerFrame(
+          video: const SizedBox.expand(),
+          controls: controls,
+          host: host,
+          subtitleScale: scale,
+          builder: (_, _) => const SizedBox.expand(),
+        ),
+      ));
+      host.showLine('A line');
+      await tester.pump();
+      return _sizeOf(tester, 'A line');
+    }
+
+    testWidgets('is 24 for an app that gives none', (tester) async {
+      expect(await shown(tester, null), 24);
+    });
+
+    testWidgets('is the viewer\'s, and follows it at once', (tester) async {
+      final scale = ValueNotifier<double>(1);
+      addTearDown(scale.dispose);
+      expect(await shown(tester, scale), 20);
+      scale.value = 1.5;
+      await tester.pump();
+      expect(_sizeOf(tester, 'A line'), 30);
+    });
+  });
+
+  group('the volume', () {
+    test('goes to the player, and stays for the one after it', () {
+      final first = FakePlayer();
+      final controls = SsPlayerControlsController()
+        ..attach(first, SsPlayerTimeline(), SsSubtitleHostController(FakePlayerPort(first)));
+      expect(controls.volume.value, 100);
+      expect(first.asked, isEmpty);
+      controls.setVolume(40);
+      expect(first.asked, ['volume 40']);
+      final second = FakePlayer();
+      controls.attach(second, SsPlayerTimeline(), SsSubtitleHostController(FakePlayerPort(second)));
+      expect(second.asked, ['volume 40']);
+      expect(controls.volume.value, 40);
+    });
+
+    test('stays between nothing and all', () {
+      final controls = SsPlayerControlsController()..setVolume(140);
+      expect(controls.volume.value, 100);
+      controls.setVolume(-5);
+      expect(controls.volume.value, 0);
+    });
+
+    test('is the app\'s own, when it gives one, and is left to it', () {
+      final volume = ValueNotifier<double>(30);
+      final player = FakePlayer();
+      final controls = SsPlayerControlsController(const SsPlayerControlsConfig(), volume)
+        ..attach(player, SsPlayerTimeline(), SsSubtitleHostController(FakePlayerPort(player)));
+      expect(player.asked, ['volume 30']);
+      controls
+        ..setVolume(60)
+        ..dispose();
+      volume.value = 10;
+      expect(player.asked, ['volume 30', 'volume 60']);
+      volume.dispose();
     });
   });
 

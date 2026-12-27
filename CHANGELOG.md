@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added — Subtitle size and volume for an app's own controls (app #612)
+
+- `subtitleScale` counts with `controlsBuilder` too: the film's subtitles and the host's line have one size, that of the
+  player's own controls. An app that gives none sees no change.
+- `SsPlayerControls.volume` and `setVolume`, for the player's own controls as well. The volume stays when the player opens
+  a new media_kit player; `SsVideoPlayer.volume` keeps it over the player's widget.
+
 ### Changed — 0.6.0 with the fixes of `dev` that it did not have
 
 - The engine reads a piece from the file by one rule, `WrittenPieces` (app #582), in place of the check of 0.6.0 on what
@@ -24,9 +31,8 @@
 ### Added — An app can draw the player's controls (app #553, #575)
 
 - `SsVideoPlayer.controlsBuilder` draws the app's controls in place of the player's, from `SsPlayerControls`: where the
-  film is, what it waits for, the error, the tracks and the calls that change them. `subtitleScale` is then the app's
-  business, as the title and the back button are: the film's subtitles keep the size media_kit gives them, above
-  `setBottomInset`. [How to use it](docs/ADOPTION.md#your-own-controls).
+  film is, what it waits for, the error, the tracks and the calls that change them. The title and the
+  back button are then the app's business; the subtitles stay above `setBottomInset`. [How to use it](docs/ADOPTION.md#your-own-controls).
 - For who uses the parts one by one: `SsLoadingCircle.buffering` is a `ValueListenable` and `bufferingNow` is gone,
   `SsPlayerUnstick.onStuck` gets the point asked (null: where the player is), `SsPlayerMotion.goesOnScreen` is gone.
 - `subtitleFileNames` says how the menu calls the subtitle files; `SsHold.tag` is the host's own, given back as it is.

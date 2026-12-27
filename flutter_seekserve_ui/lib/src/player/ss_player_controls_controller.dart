@@ -67,7 +67,14 @@ class SsPlayerControlsConfig {
 /// The [SsPlayerControls] of a player's widget, over the media_kit [Player]
 /// it has now ([attach]).
 class SsPlayerControlsController implements SsPlayerControls {
-  SsPlayerControlsController([this._config = const SsPlayerControlsConfig()]) {
+  /// [volume] is the app's own, to keep it over this player: it is disposed
+  /// there. Without one the volume lasts as long as these controls.
+  SsPlayerControlsController([
+    this._config = const SsPlayerControlsConfig(),
+    ValueNotifier<double>? volume,
+  ]) : _ownVolume = volume == null {
+    this.volume = volume ?? SsFrameNotifier(SsPlayerControls.maxVolume);
+    this.volume.addListener(_tellVolume);
     _config.appWait?.addListener(_tellWait);
     torrentStatus.value = _config.torrentStatus;
     _tellMenus();
@@ -109,11 +116,24 @@ class SsPlayerControlsController implements SsPlayerControls {
   @override
   final SsFrameNotifier<TorrentStatus?> torrentStatus = SsFrameNotifier(null);
 
+  @override
+  late final ValueNotifier<double> volume;
+  final bool _ownVolume;
+
   /// How much of the bottom the subtitles leave free.
   final SsFrameNotifier<double> bottomInset = SsFrameNotifier(0);
 
   @override
   void setBottomInset(double inset) => bottomInset.value = inset;
+
+  @override
+  void setVolume(double level) => volume.value = level.clamp(0, SsPlayerControls.maxVolume);
+
+  void _tellVolume() {
+    final player = _player;
+    if (player == null || player.state.volume == volume.value) return;
+    unawaited(player.setVolume(volume.value));
+  }
 
   /// The stream is asked for again: no error, and no film until it answers.
   void opening() {
@@ -174,6 +194,7 @@ class SsPlayerControlsController implements SsPlayerControls {
       player.stream.tracks.listen((_) => _tellMenus()),
       player.stream.track.listen((_) => _tellMenus()),
     ]);
+    _tellVolume();
     host.held.addListener(_tellWait);
     host.holdPaused.addListener(_tellWait);
     _tellMenus();
@@ -203,6 +224,8 @@ class SsPlayerControlsController implements SsPlayerControls {
   void dispose() {
     detach();
     _config.appWait?.removeListener(_tellWait);
+    volume.removeListener(_tellVolume);
+    if (_ownVolume) volume.dispose();
     for (final one in [
       phase,
       position,

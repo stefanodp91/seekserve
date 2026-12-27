@@ -15,6 +15,12 @@ int subtitlePercent(double factor) {
   return (bounded * 100 / subtitleStep).round() * subtitleStep;
 }
 
+/// The size of the subtitles at [percent], before the platform text scaler.
+double subtitleFontSize(BuildContext context, int percent) {
+  final shortest = MediaQuery.maybeSizeOf(context)?.shortestSide ?? 390;
+  return (shortest / 20).clamp(20.0, 32.0) * percent / 100;
+}
+
 /// Text, never video pixels, sets the size. Both menu and film use the same
 /// viewport and apply the platform text scaler once, including non-linear ones.
 class SubtitleText extends StatelessWidget {
@@ -30,11 +36,9 @@ class SubtitleText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final shortest = MediaQuery.maybeSizeOf(context)?.shortestSide ?? 390;
-    // The standalone SsSubtitleLine keeps its original 24 dp styling.
-    final size = percent == null
-        ? 24.0
-        : (shortest / 20).clamp(20.0, 32.0) * percent! / 100;
+    final percent = this.percent;
+    // A line without a size of the viewer keeps its original 24 dp styling.
+    final size = percent == null ? 24.0 : subtitleFontSize(context, percent);
     return RichText(
       textAlign: TextAlign.center,
       textScaler: percent == null

@@ -38,13 +38,18 @@ void main() {
     SsSubtitleChoice? initialSubtitle,
     List<FileInfo> files = const [],
     void Function(SsSubtitleHost? host)? onHost,
+    ValueNotifier<double>? subtitleScale,
+    ValueNotifier<double>? volume,
+    TextScaler textScaler = TextScaler.noScaling,
   }) async {
     await tester.pumpWidget(Directionality(
       textDirection: TextDirection.ltr,
       child: MediaQuery(
-        data: const MediaQueryData(),
+        data: MediaQueryData(size: const Size(844, 390), textScaler: textScaler),
         child: SsVideoPlayer(
           streamUrl: url,
+          subtitleScale: subtitleScale,
+          volume: volume,
           unstickAfter: _stuckAfter,
           initialSubtitle: initialSubtitle,
           torrentFiles: files,
@@ -106,6 +111,59 @@ void main() {
   }
 
   List<String> opened() => mpv().asked.where((a) => a.startsWith('open')).toList();
+
+  group('the film\'s own subtitles', () {
+    double drawn(WidgetTester tester) {
+      final text = tester.widget<Text>(find.text('A line'));
+      return text.textScaler!.scale(text.style!.fontSize!);
+    }
+
+    Future<void> says(WidgetTester tester, String line) async {
+      mpv().saysSubtitle(line);
+      // The stream first, then the text it brings.
+      await tester.pump();
+      await tester.pump();
+    }
+
+    testWidgets('follow the size of the viewer under the app\'s controls', (tester) async {
+      final scale = ValueNotifier<double>(1);
+      addTearDown(scale.dispose);
+      await show(tester, subtitleScale: scale);
+      await loads(tester);
+      await says(tester, 'A line');
+      expect(drawn(tester), 20);
+      scale.value = 2;
+      await tester.pump();
+      expect(drawn(tester), 40);
+      await leave(tester);
+    });
+
+    testWidgets('grow once with the text of the phone', (tester) async {
+      final scale = ValueNotifier<double>(1);
+      addTearDown(scale.dispose);
+      await show(tester, subtitleScale: scale, textScaler: const TextScaler.linear(1.5));
+      await loads(tester);
+      await says(tester, 'A line');
+      expect(drawn(tester), 30);
+      await leave(tester);
+    });
+  });
+
+  testWidgets('the volume the app keeps is the one of every film', (tester) async {
+    final volume = ValueNotifier<double>(100);
+    addTearDown(volume.dispose);
+    await show(tester, volume: volume);
+    await loads(tester);
+    expect(mpv().asked, isNot(contains(startsWith('volume'))));
+    controls.setVolume(35);
+    await tester.pump();
+    expect(volume.value, 35);
+    expect(mpv().asked, contains('volume 35'));
+    await show(tester, url: _otherFilm, volume: volume);
+    expect(videos, hasLength(2));
+    expect(mpv().asked, contains('volume 35'));
+    await leave(tester);
+  });
 
   group('the tracks chosen stay through the jumps', () {
     Future<void> chooseTheSecond(WidgetTester tester, {String subtitle = 'embedded:2'}) async {

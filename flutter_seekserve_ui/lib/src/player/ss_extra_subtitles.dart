@@ -380,12 +380,15 @@ List<SsTrackOption> ssSubtitleMenuOptions({
 
 /// The host's line over the video, styled like the player's own subtitles.
 class SsSubtitleLine extends StatelessWidget {
-  const SsSubtitleLine({super.key, required this.text, this.bottom = bottomMargin});
+  const SsSubtitleLine({super.key, required this.text, this.bottom = bottomMargin, this.percent});
 
   final ValueListenable<String?> text;
 
   /// How far from the bottom the line stands.
   final double bottom;
+
+  /// The size the viewer wants, 100 for the usual one; null for 24 dp.
+  final int? percent;
 
   /// The margin below the subtitles when nothing covers them, as the
   /// player's own have.
@@ -403,7 +406,7 @@ class SsSubtitleLine extends StatelessWidget {
             alignment: Alignment.bottomCenter,
             child: Padding(
               padding: EdgeInsets.fromLTRB(sideMargin, 0, sideMargin, bottom),
-              child: SubtitleText(value, percent: null, markup: true),
+              child: SubtitleText(value, percent: percent, markup: true),
             ),
           );
         },
