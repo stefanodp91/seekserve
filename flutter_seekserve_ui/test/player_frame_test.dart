@@ -44,6 +44,13 @@ double? _sizeOf(WidgetTester tester, String line) => tester
     .style
     ?.fontSize;
 
+/// The lines of [line] the phone shows, all of them if it is not cut.
+({Rect shown, bool whole}) _roomOf(WidgetTester tester, String line) {
+  final finder = find.byWidgetPredicate((w) => w is RichText && w.text.toPlainText() == line);
+  final box = tester.renderObject<RenderBox>(finder);
+  return (shown: tester.getRect(finder), whole: box.size.height >= box.getMaxIntrinsicHeight(box.size.width));
+}
+
 void main() {
   group('the app\'s controls', () {
     late SsPlayerControlsController controls;
@@ -113,7 +120,7 @@ void main() {
     late SsPlayerControlsController controls;
     late SsSubtitleHostController host;
 
-    Future<double?> shown(WidgetTester tester, ValueNotifier<double>? scale) async {
+    Future<double?> shown(WidgetTester tester, ValueNotifier<double>? scale, {double text = 1}) async {
       final player = FakePlayer();
       host = SsSubtitleHostController(FakePlayerPort(player));
       controls = SsPlayerControlsController()..attach(player, SsPlayerTimeline(), host);
@@ -122,6 +129,10 @@ void main() {
         ..physicalSize = const Size(844, 390);
       addTearDown(tester.view.reset);
       await tester.pumpWidget(MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(text)),
+          child: child!,
+        ),
         home: SsPlayerFrame(
           video: const SizedBox.expand(),
           controls: controls,
@@ -146,6 +157,28 @@ void main() {
       scale.value = 1.5;
       await tester.pump();
       expect(_sizeOf(tester, 'A line'), 30);
+    });
+
+    testWidgets('gives way when a long line has no room, and none of it is cut', (tester) async {
+      const long = 'One line of the film that is far too long for this phone';
+      final scale = ValueNotifier<double>(2);
+      addTearDown(scale.dispose);
+      await shown(tester, scale, text: 2);
+      final usual = tester.getSize(find.byType(SubtitleText));
+      host.showLine(long);
+      for (final covered in [0.0, 120.0]) {
+        controls.setBottomInset(covered);
+        await tester.pump();
+        final room = _roomOf(tester, long);
+        expect(room.whole, isTrue);
+        expect(room.shown.top, greaterThanOrEqualTo(-0.01));
+        expect(room.shown.bottom, closeTo(390 - 24 - covered, 0.01));
+        expect(room.shown.center.dx, closeTo(422, 0.01));
+      }
+      controls.setBottomInset(0);
+      host.showLine('A line');
+      await tester.pump();
+      expect(tester.getSize(find.byType(SubtitleText)), usual, reason: 'one that has room keeps its size');
     });
   });
 

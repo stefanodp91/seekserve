@@ -652,4 +652,74 @@ void main() {
       expect(find.text('A voice'), findsNothing);
     },
   );
+
+  testWidgets(
+    'a long line of the film with no room gives way, and none of it is cut',
+    (tester) async {
+      const long = 'One line of the film that is far too long for this phone';
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(844, 390);
+      addTearDown(tester.view.reset);
+      final controller = _Controller(20);
+      final covered = ValueNotifier<double>(0);
+      final scale = ValueNotifier<double>(2);
+      addTearDown(() {
+        controller.close();
+        covered.dispose();
+        scale.dispose();
+        return controller.player.dispose();
+      });
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(844, 390),
+            textScaler: TextScaler.linear(2),
+          ),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: ssPlayerPicture(
+              controller,
+              bottomInset: covered,
+              subtitles: true,
+              subtitleScale: scale,
+            ),
+          ),
+        ),
+      );
+      controller.platformPlayer.emit([long]);
+      await tester.pumpAndSettle();
+      for (final inset in [0.0, 120.0]) {
+        covered.value = inset;
+        await tester.pump();
+        final line = tester.renderObject<RenderBox>(_cue(long));
+        expect(
+          line.size.height,
+          line.getMaxIntrinsicHeight(line.size.width),
+          reason: 'all of it',
+        );
+        final shown = tester.getRect(_cue(long));
+        expect(shown.top, greaterThanOrEqualTo(-0.01));
+        expect(shown.bottom, closeTo(390 - 24 - inset, 0.01));
+      }
+    },
+  );
+
+  testWidgets(
+    'a long line under the controls of the player gives way, none of it cut',
+    (tester) async {
+      const long = 'One line of the film that is far too long for this phone';
+      final movie = _Movie();
+      movie.subtitleScale.value = 2;
+      await movie.mount(tester, size: const Size(844, 390), textScale: 2);
+      movie.emit([long]);
+      await tester.pumpAndSettle();
+      final line = tester.renderObject<RenderBox>(_cue(long));
+      expect(line.size.height, line.getMaxIntrinsicHeight(line.size.width));
+      final shown = tester.getRect(_cue(long));
+      expect(shown.top, greaterThanOrEqualTo(-0.01));
+      expect(shown.bottom, lessThanOrEqualTo(390.01));
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }

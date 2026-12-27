@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed — The last lines of a long subtitle in large letters (app #618)
+
+- A cue taller than its room, with the letters of the phone and of the player both at 200%, lost its last lines. It is now
+  drawn smaller, all of it (`SubtitleFit`), for the film's subtitles and the host's; one that has room keeps its size.
+
 ### Added — Subtitle size and volume for an app's own controls (app #612)
 
 - `subtitleScale` counts with `controlsBuilder` too: the film's subtitles and the host's line have one size, that of the

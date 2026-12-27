@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_seekserve/seekserve.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart' show SubtitleFit;
 
 import '../atoms/ss_slider.dart';
 import '../atoms/ss_slider_skin.dart';
@@ -991,10 +992,12 @@ class _Subtitles extends StatelessWidget {
               child: RepaintBoundary(
                 child: ValueListenableBuilder<double>(
                   valueListenable: scale,
-                  builder: (_, value, _) => SubtitleText(
-                    text,
-                    percent: subtitlePercent(value),
-                    markup: markup,
+                  builder: (_, value, _) => SubtitleFit(
+                    child: SubtitleText(
+                      text,
+                      percent: subtitlePercent(value),
+                      markup: markup,
+                    ),
                   ),
                 ),
               ),

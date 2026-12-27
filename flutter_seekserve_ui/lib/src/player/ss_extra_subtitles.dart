@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_seekserve/seekserve.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart' show SubtitleFit;
 
 import 'ss_strings.dart';
 import 'ss_subtitle_text.dart';
@@ -407,7 +408,7 @@ class SsSubtitleLine extends StatelessWidget {
             alignment: Alignment.bottomCenter,
             child: Padding(
               padding: EdgeInsets.fromLTRB(sideMargin, 0, sideMargin, bottom),
-              child: SubtitleText(value, percent: percent, markup: true),
+              child: SubtitleFit(child: SubtitleText(value, percent: percent, markup: true)),
             ),
           );
         },

@@ -41,12 +41,14 @@ class SubtitleView extends StatelessWidget {
             padding: configuration.padding,
             child: Align(
               alignment: Alignment.bottomCenter,
-              child: Text(
-                content,
-                style: configuration.style.copyWith(inherit: false),
-                textAlign: configuration.textAlign,
-                textScaler:
-                    configuration.textScaler ?? TextScaler.linear(scale),
+              child: SubtitleFit(
+                child: Text(
+                  content,
+                  style: configuration.style.copyWith(inherit: false),
+                  textAlign: configuration.textAlign,
+                  textScaler:
+                      configuration.textScaler ?? TextScaler.linear(scale),
+                ),
               ),
             ),
           );
@@ -54,6 +56,26 @@ class SubtitleView extends StatelessWidget {
       },
     );
   }
+}
+
+/// A cue as it is where there is room for it; where there is not, as with a
+/// long one in large letters, all of it smaller, in place of its last lines
+/// cut.
+class SubtitleFit extends StatelessWidget {
+  final Widget child;
+
+  const SubtitleFit({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (_, room) => FittedBox(
+          fit: BoxFit.scaleDown,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: room.maxWidth),
+            child: child,
+          ),
+        ),
+      );
 }
 
 /// {@template subtitle_view_configuration}
