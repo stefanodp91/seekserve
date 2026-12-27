@@ -82,6 +82,23 @@ void main() {
       expect(const SsStrings().subtitlePending, 'Not available yet');
     });
 
+    test('a track inside the video is called as the host says (app #614)', () {
+      List<(String, String?)> named(SsStrings strings) => [
+            for (final o in ssSubtitleMenuOptions(
+              strings: strings,
+              embedded: const [SsSubtitleTrackInfo(id: '2', language: 'eng', title: 'SDH')],
+              externalFiles: const [],
+              extras: const [],
+            ).skip(1))
+              (o.label, o.subtitle),
+          ];
+      expect(named(const SsStrings()), [('SDH', 'eng')]);
+      expect(
+        named(SsStrings(trackNameBuilder: ({required id, title, language}) => (label: 'Inglese', note: title))),
+        [('Inglese', 'SDH')],
+      );
+    });
+
     test('a file is called as the host says, else by its name', () {
       final options = ssSubtitleMenuOptions(
         strings: const SsStrings(subtitlePending: 'Non ancora disponibile'),

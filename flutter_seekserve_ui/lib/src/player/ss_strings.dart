@@ -1,3 +1,6 @@
+/// How a track inside the video is called, and what stands under it.
+typedef SsTrackName = ({String label, String? note});
+
 /// The words the player shows. An app gives its own, in its language;
 /// without them the player says what it always said, in English.
 ///
@@ -25,6 +28,7 @@ class SsStrings {
     this.cannotReachBuilder,
     this.playerErrorBuilder,
     this.trackBuilder,
+    this.trackNameBuilder,
   });
 
   /// Before the stream answers.
@@ -74,6 +78,11 @@ class SsStrings {
   final String Function(String message)? playerErrorBuilder;
   final String Function(String id)? trackBuilder;
 
+  /// The name of an audio or subtitle track inside the video, from what the
+  /// file says of it: only the app knows the languages' names in its own
+  /// (app #614).
+  final SsTrackName Function({required String id, String? title, String? language})? trackNameBuilder;
+
   /// The stream server answered with an error status.
   String serverError(int statusCode) =>
       serverErrorBuilder?.call(statusCode) ??
@@ -90,6 +99,12 @@ class SsStrings {
 
   /// The name of a track that has neither a title nor a language.
   String track(String id) => trackBuilder?.call(id) ?? 'Track $id';
+
+  /// As the app says; without it, the track's title, its language, or
+  /// [track], with the language under it.
+  SsTrackName trackName({required String id, String? title, String? language}) =>
+      trackNameBuilder?.call(id: id, title: title, language: language) ??
+      (label: title ?? language ?? track(id), note: language);
 }
 
 /// True for the errors the player retries by itself: the torrent has not
@@ -100,11 +115,12 @@ bool ssIsFormatNotReady(String error) =>
 
 /// The name of an audio track in the selector: "no audio" is
 /// [SsStrings.audioOff], whatever the file calls it (it used to show as
-/// "Track no", the player's inner id); then the track's title, its
-/// language, or [SsStrings.track] with its id.
+/// "Track no", the player's inner id); then [SsStrings.trackName].
 String ssAudioTrackLabel(
   SsStrings strings, {
   required String id,
   String? title,
   String? language,
-}) => id == 'no' ? strings.audioOff : title ?? language ?? strings.track(id);
+}) => id == 'no'
+    ? strings.audioOff
+    : strings.trackName(id: id, title: title, language: language).label;

@@ -354,7 +354,9 @@ class SsPlayerControlsController implements SsPlayerControls {
               SsTrackOption(
                 id: t.id,
                 label: ssAudioTrackLabel(_config.strings, id: t.id, title: t.title, language: t.language),
-                subtitle: t.language,
+                subtitle: t.id == 'no'
+                    ? null
+                    : _config.strings.trackName(id: t.id, title: t.title, language: t.language).note,
               ),
         ],
         selectedId: _selectedAudio(),

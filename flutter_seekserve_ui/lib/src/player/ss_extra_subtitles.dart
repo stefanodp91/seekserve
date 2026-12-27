@@ -368,7 +368,8 @@ List<SsTrackOption> ssSubtitleMenuOptions({
       SsTrackOption(id: 'off', label: strings.subtitlesOff),
       for (final e in extras) SsTrackOption(id: 'extra:${e.id}', label: e.label, subtitle: e.note, enabled: e.enabled),
       for (final t in embedded)
-        SsTrackOption(id: 'embedded:${t.id}', label: t.title ?? t.language ?? strings.track(t.id), subtitle: t.language),
+        if (strings.trackName(id: t.id, title: t.title, language: t.language) case (:final label, :final note))
+          SsTrackOption(id: 'embedded:${t.id}', label: label, subtitle: note),
       for (final f in externalFiles)
         SsTrackOption(
           id: 'external:${f.index}',

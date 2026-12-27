@@ -45,6 +45,23 @@ void main() {
     );
   });
 
+  test('an app names the tracks inside the video (app #614); without it they '
+      'are called by their title, else their language', () {
+    expect(
+      const SsStrings().trackName(id: '1', title: 'Commento', language: 'ita'),
+      (label: 'Commento', note: 'ita'),
+    );
+    expect(const SsStrings().trackName(id: '1'), (label: 'Track 1', note: null));
+
+    final strings = SsStrings(
+      trackNameBuilder: ({required id, title, language}) => (label: 'Italiano', note: '$id $title $language'),
+    );
+    const named = (label: 'Italiano', note: '2 Commento ita');
+    expect(strings.trackName(id: '2', title: 'Commento', language: 'ita'), named);
+    expect(ssAudioTrackLabel(strings, id: '2', title: 'Commento', language: 'ita'), 'Italiano');
+    expect(ssAudioTrackLabel(strings, id: 'no'), 'Off');
+  });
+
   test('the player\'s own error, which can name the stream\'s address, is '
       'worded by the app too', () {
     final strings = SsStrings(
