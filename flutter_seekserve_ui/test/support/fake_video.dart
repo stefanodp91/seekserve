@@ -18,6 +18,7 @@ class FakeMpv extends Fake implements NativePlayer {
   bool _disposed = false;
 
   /// Whether it is gone, and plays no more.
+  @override
   bool get disposed => _disposed;
 
   Future<void> _inTurn(FutureOr<void> Function() command) {
