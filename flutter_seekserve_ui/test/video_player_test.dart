@@ -43,6 +43,7 @@ void main() {
     TextScaler textScaler = TextScaler.noScaling,
     String? fontFamily,
     bool startPaused = false,
+    void Function(Duration position, Duration duration)? onPosition,
   }) async {
     await tester.pumpWidget(
       Directionality(
@@ -60,6 +61,7 @@ void main() {
               torrentFiles: files,
               pauseInBackground: true,
               startPaused: startPaused,
+              onPosition: onPosition,
               onSubtitleHost: onHost,
               streamUrlBuilder: (index) => 'http://127.0.0.1:1/stream/film/$index',
               createVideo: () {
@@ -653,5 +655,17 @@ void main() {
     expect(controls.audio.value.selectedId, '1');
     expect(controls.subtitles.value.selectedId, 'embedded:2');
     await leave(tester);
+  });
+
+  testWidgets('goes also when the app fails on its last point', (tester) async {
+    await show(tester, onPosition: (_, _) => throw StateError('the page is gone'));
+    await loads(tester);
+    final player = mpv();
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(FakeMpv.opening * 2);
+
+    expect(tester.takeException(), isStateError);
+    expect(player.disposed, isTrue);
   });
 }

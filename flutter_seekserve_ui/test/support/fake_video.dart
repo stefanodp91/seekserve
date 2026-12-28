@@ -17,6 +17,9 @@ class FakeMpv extends Fake implements NativePlayer {
   Future<void> _last = Future.value();
   bool _disposed = false;
 
+  /// Whether it is gone, and plays no more.
+  bool get disposed => _disposed;
+
   Future<void> _inTurn(FutureOr<void> Function() command) {
     final done = _last.then((_) {
       if (_disposed) throw AssertionError('[Player] has been disposed');

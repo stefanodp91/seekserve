@@ -516,6 +516,22 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     );
   }
 
+  /// Says the last point to the app. An error of its own there would stop
+  /// Flutter from taking the widgets down, and the player would go on
+  /// playing, with nobody seeing it (app #644).
+  void _sayLastPoint() {
+    try {
+      _positions?.flush();
+    } on Object catch (error, stack) {
+      FlutterError.reportError(FlutterErrorDetails(
+        exception: error,
+        stack: stack,
+        library: 'flutter_seekserve_ui',
+        context: ErrorDescription('while the player said its last point'),
+      ));
+    }
+  }
+
   /// Disposes the current player, through its [SsPlayerWatch] if any.
   void _disposePlayer() {
     _controls.detach();
@@ -732,7 +748,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     WidgetsBinding.instance.removeObserver(this);
     _start?.cancel();
     // The point reached, before the player that knows it goes.
-    _positions?.flush();
+    _sayLastPoint();
     _disposePlayer();
     _controls.dispose();
     _localSubtitleScale.dispose();

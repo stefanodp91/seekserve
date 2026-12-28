@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed — A player that went on playing after its widget (app #644)
+
+- An app that fails on the last point (`onPosition` as the player closes) no longer leaves the player playing: its error is
+  reported through `FlutterError`, and the player goes.
+
 ### Added — A film opened paused (app #635)
 
 - `SsVideoPlayer.startPaused`: the film opens on its first image and waits for somebody to play it, through a jump and
