@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <thread>
 #include <vector>
@@ -48,11 +49,8 @@ bool wait_for(Pred done, std::chrono::seconds limit = std::chrono::seconds(10)) 
     return done();
 }
 
-// Writes `name` into dir/engine and a .torrent for it; returns its path.
-std::string make_torrent(const fs::path& dir, const std::string& name, int seed) {
-    std::vector<char> data(kSize);
-    for (int i = 0; i < kSize; ++i) data[i] = static_cast<char>(i * 31 + seed);
-    std::ofstream((dir / "engine" / name).string(), std::ios::binary).write(data.data(), kSize);
+// A .torrent for the file `name` of dir/engine; returns its path.
+std::string torrent_of(const fs::path& dir, const std::string& name) {
     lt::create_torrent ct(lt::list_files((dir / "engine" / name).string()), kPiece);
     lt::set_piece_hashes(ct, (dir / "engine").string());
     auto buf = ct.generate_buf();
@@ -60,6 +58,14 @@ std::string make_torrent(const fs::path& dir, const std::string& name, int seed)
     std::ofstream(path, std::ios::binary)
         .write(buf.data(), static_cast<std::streamsize>(buf.size()));
     return path;
+}
+
+// Writes `name` into dir/engine and a .torrent for it; returns its path.
+std::string make_torrent(const fs::path& dir, const std::string& name, int seed) {
+    std::vector<char> data(kSize);
+    for (int i = 0; i < kSize; ++i) data[i] = static_cast<char>(i * 31 + seed);
+    std::ofstream((dir / "engine" / name).string(), std::ios::binary).write(data.data(), kSize);
+    return torrent_of(dir, name);
 }
 
 // GET with a Range on a stream URL (http://127.0.0.1:PORT/...); whole reply.
@@ -541,6 +547,40 @@ TEST_F(EngineShareTest, AShareFollowsItsFileWhenItIsSelectedAgain) {
     EXPECT_GE(playhead(*engine_, id_), 5);
 }
 
+// The text track of an MP4's chapters is not in what the device gets, also
+// after the file is selected again; the player of the phone gets the file
+// (app #645).
+TEST_F(EngineShareTest, OnlyADeviceGetsAnMp4WithoutTheTextOfItsChapters) {
+    auto film = fs::path(SEEKSERVE_FIXTURE_DIR) / "mp4_chapters.mp4";
+    fs::copy_file(film, dir_ / "engine" / "clip.mp4");
+    auto id = engine_->add_torrent(torrent_of(dir_, "clip.mp4"));
+    ASSERT_TRUE(id);
+    ASSERT_TRUE(wait_for([&] {
+        auto j = json::parse(engine_->get_status_json(id.value()));
+        return j.value("has_metadata", false) && j.value("progress", 0.0) >= 1.0;
+    }));
+    ASSERT_TRUE(engine_->select_file(id.value(), 0));
+    auto share = engine_->open_share(id.value(), 0, "127.0.0.1", "127.0.0.1");
+    ASSERT_TRUE(share) << share.error().message();
+
+    std::ifstream in(film, std::ios::binary);
+    const std::string file(std::istreambuf_iterator<char>(in), {});
+    auto body_of = [](const std::string& url) {
+        auto reply = http_get(url, "bytes=0-");
+        return reply.substr(reply.find("\r\n\r\n") + 4);
+    };
+    auto expect_without_chapters = [&] {
+        auto body = body_of(share.value().url);
+        ASSERT_EQ(body.size(), file.size());
+        EXPECT_EQ(body.find("chap"), std::string::npos);
+        EXPECT_NE(body.find("tx3g"), std::string::npos);
+    };
+    expect_without_chapters();
+    EXPECT_EQ(body_of(engine_->get_stream_url(id.value(), 0).value()), file);
+    ASSERT_TRUE(engine_->select_file(id.value(), 0));
+    expect_without_chapters();
+}
+
 TEST_F(EngineShareTest, AShareNeedsAFileAPlayerReadsAndTwoAddresses) {
     EXPECT_EQ(engine_->open_share("0123456789abcdef", 0, "127.0.0.1", "127.0.0.1").error(),
               make_error_code(errc::torrent_not_found));
@@ -751,6 +791,25 @@ TEST_F(EngineFileShareTest, AnMp4ShareWithSubtitlesServesAMatroskaFile) {
     auto subtitles = engine_->share_subtitles(share.value().id);
     ASSERT_TRUE(subtitles);
     EXPECT_EQ(subtitles.value().state, SubtitleShareState::ready);
+}
+
+// An MP4 on disk served without subtitles: a TV would show the text track of
+// its chapters as one, so that track is not in what it gets (app #645).
+TEST_F(EngineFileShareTest, AnMp4ShareLeavesOutTheTextTrackOfTheChapters) {
+    auto film = (dir_ / "engine" / "Film (2024)" / "clip.mp4").string();
+    fs::copy_file(std::string(SEEKSERVE_FIXTURE_DIR) + "/mp4_chapters.mp4", film);
+    auto share = engine_->open_file_share(film, "127.0.0.1", "127.0.0.1", nullptr);
+    ASSERT_TRUE(share) << share.error().message();
+
+    auto reply = http_get(share.value().url, "bytes=0-");
+    ASSERT_NE(reply.find("206"), std::string::npos) << reply.substr(0, 200);
+    EXPECT_NE(reply.find("video/mp4"), std::string::npos) << reply.substr(0, 400);
+    auto body = reply.substr(reply.find("\r\n\r\n") + 4);
+    EXPECT_EQ(body.size(), fs::file_size(film));
+    int tracks = 0;
+    for (auto at = body.find("trak"); at != std::string::npos; at = body.find("trak", at + 1)) ++tracks;
+    EXPECT_EQ(tracks, 3) << "video, audio and the subtitles of the file";
+    EXPECT_FALSE(engine_->share_subtitles(share.value().id)) << "there are none of the app's";
 }
 
 // The same count for a file of no torrent, with subtitles or without, even

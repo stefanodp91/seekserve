@@ -125,4 +125,13 @@ private:
 Result<Mp4Structure> read_mp4_structure(const Mp4Read& read, std::int64_t file_size,
                                         std::string& why);
 
+// Where the types of the boxes that make a text track of the chapters of an
+// MP4 are, in the file's order: each such `trak`, and every `chap` that names
+// only such tracks. A TV takes that track for a subtitle (app #645); with
+// `free` in place of these types it is not there, and nothing else moves.
+// Empty when there is none. Reads nothing past the moov. Errors as above, but
+// only for a file whose moov cannot be read.
+Result<std::vector<std::int64_t>> read_mp4_chapter_boxes(const Mp4Read& read, std::int64_t file_size,
+                                                         std::string& why);
+
 }  // namespace seekserve

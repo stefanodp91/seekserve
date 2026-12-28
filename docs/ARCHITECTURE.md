@@ -21,7 +21,8 @@ SeekServeEngine (facade)
 ├── OfflineCacheManager       → SQLite index (cache_entries + torrents), LRU quota, torrent URIs and resume data
 ├── PeerShareBook, UploadTap  → who gave and got how much; how much the engine shares
 ├── HttpRangeServer           → Beast HTTP, /stream/{id}/{fileIndex}; one more for each share (a TV)
-│   └── MkvSubtitleSource, Mp4MkvFile → a shared file rebuilt with subtitles inside
+│   ├── MkvSubtitleSource, Mp4MkvFile → a shared file rebuilt with subtitles inside
+│   └── Mp4ChapterlessSource → a shared MP4 without the text track of its chapters
 └── ControlApiServer          → Beast HTTP, REST JSON API
 ```
 

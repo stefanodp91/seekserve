@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed — A TV showed the names of the chapters as subtitles (app #645)
+
+- A share of an MP4 leaves out the text track of its chapters: a TV takes it for a subtitle and shows "Chapter 1" over the
+  film. `Mp4ChapterlessSource` serves the types of its boxes as `free`; the size and every other byte stay the same, and the
+  real subtitles and the player's own stream are not touched. With a part of the index still to download when the device
+  asks for it, the file goes as it is: the device never waits for this.
+
 ### Fixed — A player that went on playing after its widget (app #644)
 
 - An app that fails on the last point (`onPosition` as the player closes) no longer leaves the player playing: its error is

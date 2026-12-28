@@ -1,6 +1,7 @@
 #include "seekserve/mp4_structure.hpp"
 
 #include <algorithm>
+#include <map>
 #include <optional>
 
 namespace seekserve {
@@ -60,6 +61,7 @@ struct Box {
     std::uint32_t type = 0;
     std::size_t data = 0;  // its payload
     std::size_t end = 0;   // one past it
+    std::size_t start = 0;  // its size and type, before the payload
 };
 
 // The boxes in [from, to); nullopt when one does not fit.
@@ -75,7 +77,7 @@ std::optional<std::vector<Box>> children(const Bytes& b, std::size_t from, std::
             size = to - p;
         }
         if (size < head || size > to - p) return std::nullopt;
-        out.push_back({b.u32(p + 4), p + head, p + static_cast<std::size_t>(size)});
+        out.push_back({b.u32(p + 4), p + head, p + static_cast<std::size_t>(size), p});
         p += static_cast<std::size_t>(size);
     }
     return out;
@@ -354,30 +356,35 @@ bool TrackReader::edits(const Box& trak, Mp4Track& t) {
     return true;
 }
 
-}  // namespace
+// What `read` reads, all of it.
+Result<std::vector<std::uint8_t>> read_all(const Mp4Read& read, std::int64_t offset, std::int64_t len,
+                                           std::string& why) {
+    auto got = read(offset, len);
+    if (got && static_cast<std::int64_t>(got.value().size()) < len) {
+        why = "the file ended early";
+        return make_error_code(errc::invalid_argument);
+    }
+    return got;
+}
 
-Result<Mp4Structure> read_mp4_structure(const Mp4Read& read, std::int64_t file_size, std::string& why) {
-    auto fail = [&](const char* reason) -> Result<Mp4Structure> {
+struct Moov {
+    std::int64_t start = 0;
+    std::int64_t end = 0;  // one past it
+};
+
+// Where the moov is, from the heads of the top-level boxes. `to_the_end`
+// also reads the ones after it: a second moov, or a fragment, is refused.
+Result<Moov> find_moov(const Mp4Read& read, std::int64_t file_size, bool to_the_end, std::string& why) {
+    auto fail = [&](const char* reason) -> Result<Moov> {
         why = reason;
         return make_error_code(errc::invalid_argument);
     };
-    auto get = [&](std::int64_t offset, std::int64_t len) -> Result<std::vector<std::uint8_t>> {
-        auto got = read(offset, len);
-        if (got && static_cast<std::int64_t>(got.value().size()) < len) {
-            why = "the file ended early";
-            return make_error_code(errc::invalid_argument);
-        }
-        return got;
-    };
-
-    // The top-level boxes, by their heads only, up to the moov.
-    Mp4Structure s;
-    s.file_size = file_size;
+    Moov moov;
     std::int64_t pos = 0;
     for (int n = 0; pos < file_size; ++n) {
         if (n >= kMaxTopBoxes) return fail("too many boxes");
         if (file_size - pos < 8) return fail("a box past the end of the file");
-        auto head = get(pos, std::min<std::int64_t>(16, file_size - pos));
+        auto head = read_all(read, pos, std::min<std::int64_t>(16, file_size - pos), why);
         if (!head) return head.error();
         Bytes h(std::move(head).value());
         std::uint64_t size = h.u32(0);
@@ -398,16 +405,32 @@ Result<Mp4Structure> read_mp4_structure(const Mp4Read& read, std::int64_t file_s
         if (size > static_cast<std::uint64_t>(file_size - pos)) return fail("a box past the end of the file");
         if (type == fourcc("moof")) return fail("a fragmented MP4");
         if (type == fourcc("moov")) {
-            if (s.moov_end != 0) return fail("two moov");
+            if (moov.end != 0) return fail("two moov");
             if (static_cast<std::int64_t>(size) > kMaxMoov) return fail("a moov too large to rebuild");
-            s.moov_start = pos;
-            s.moov_end = pos + static_cast<std::int64_t>(size);
+            moov = {pos, pos + static_cast<std::int64_t>(size)};
+            if (!to_the_end) return moov;
         }
         pos += static_cast<std::int64_t>(size);
     }
-    if (s.moov_end == 0) return fail("no moov");
+    if (moov.end == 0) return fail("no moov");
+    return moov;
+}
 
-    auto bytes = get(s.moov_start, s.moov_end - s.moov_start);
+}  // namespace
+
+Result<Mp4Structure> read_mp4_structure(const Mp4Read& read, std::int64_t file_size, std::string& why) {
+    auto fail = [&](const char* reason) -> Result<Mp4Structure> {
+        why = reason;
+        return make_error_code(errc::invalid_argument);
+    };
+    auto place = find_moov(read, file_size, true, why);
+    if (!place) return place.error();
+    Mp4Structure s;
+    s.file_size = file_size;
+    s.moov_start = place.value().start;
+    s.moov_end = place.value().end;
+
+    auto bytes = read_all(read, s.moov_start, s.moov_end - s.moov_start, why);
     if (!bytes) return bytes.error();
     Bytes moov(std::move(bytes).value());
     auto top = children(moov, 0, moov.size());
@@ -453,6 +476,59 @@ Result<Mp4Structure> read_mp4_structure(const Mp4Read& read, std::int64_t file_s
         if (seen != t.sample_count) return fail("sample tables that disagree");
     }
     return s;
+}
+
+Result<std::vector<std::int64_t>> read_mp4_chapter_boxes(const Mp4Read& read, std::int64_t file_size,
+                                                         std::string& why) {
+    auto fail = [&](const char* reason) -> Result<std::vector<std::int64_t>> {
+        why = reason;
+        return make_error_code(errc::invalid_argument);
+    };
+    // Only up to the moov: what follows one at the head may be hours away.
+    auto place = find_moov(read, file_size, false, why);
+    if (!place) return place.error();
+    const auto start = place.value().start;
+    auto bytes = read_all(read, start, place.value().end - start, why);
+    if (!bytes) return bytes.error();
+    Bytes moov(std::move(bytes).value());
+    auto top = children(moov, 0, moov.size());
+    auto kids = top && top->size() == 1 ? children(moov, top->front().data, top->front().end) : std::nullopt;
+    if (!kids) return fail("a malformed moov");
+
+    std::vector<Box> naming;              // the chap that name chapters
+    std::map<std::uint32_t, Box> hidden;  // the text tracks they name
+    std::map<std::uint32_t, Box> texts;
+    for (const auto& trak : *kids) {
+        if (trak.type != fourcc("trak")) continue;
+        auto tkhd = child(moov, trak, fourcc("tkhd"));
+        auto hdlr = path(moov, trak, {fourcc("mdia"), fourcc("hdlr")});
+        if (tkhd && hdlr && moov.u32(hdlr->data + 8) == fourcc("text")) {
+            texts.emplace(moov.u32(tkhd->data + (moov.u8(tkhd->data) == 1 ? 20 : 12)), trak);
+        }
+        if (auto chap = path(moov, trak, {fourcc("tref"), fourcc("chap")})) naming.push_back(*chap);
+    }
+    auto named_by = [&](const Box& chap) {
+        std::vector<std::uint32_t> ids;
+        for (auto p = chap.data; p + 4 <= chap.end; p += 4) ids.push_back(moov.u32(p));
+        return ids;
+    };
+    for (const auto& chap : naming) {
+        for (auto id : named_by(chap)) {
+            if (auto text = texts.find(id); text != texts.end()) hidden.insert(*text);
+        }
+    }
+    if (moov.broken()) return fail("a malformed moov");
+
+    std::vector<std::int64_t> types;
+    auto hide = [&](const Box& box) { types.push_back(start + static_cast<std::int64_t>(box.start) + 4); };
+    for (const auto& [id, trak] : hidden) hide(trak);
+    for (const auto& chap : naming) {
+        // One that names a track that stays (chapters with pictures) stays.
+        const auto ids = named_by(chap);
+        if (std::all_of(ids.begin(), ids.end(), [&](auto id) { return hidden.count(id) != 0; })) hide(chap);
+    }
+    std::sort(types.begin(), types.end());
+    return types;
 }
 
 }  // namespace seekserve

@@ -28,6 +28,7 @@ add_library(seekserve-core STATIC
     src/mkv_structure.cpp
     src/mkv_subtitle_layout.cpp
     src/mkv_subtitle_source.cpp
+    src/mp4_chapterless_source.cpp
     src/mp4_structure.cpp
     src/mp4_sample_cursor.cpp
     src/mp4_mkv_plan.cpp

@@ -2,6 +2,7 @@
 #include "seekserve/resume_data.hpp"
 #include "seekserve/auth_utils.hpp"
 #include "seekserve/file_source.hpp"
+#include "seekserve/mp4_chapterless_source.hpp"
 #include "files_downloading.hpp"
 #include "read_numbers.hpp"
 #include "seekserve/tracker_list.hpp"
@@ -1324,6 +1325,12 @@ void SeekServeEngine::stop_and_drain(HttpRangeServer& server) {
     }
 }
 
+// What a share serves of `source`, with subtitles of the app or without: a TV
+// shows the text track of an MP4's chapters as a subtitle (app #645).
+static std::shared_ptr<StreamSource> for_a_device(std::shared_ptr<StreamSource> source) {
+    return std::make_shared<Mp4ChapterlessSource>(std::move(source));
+}
+
 void SeekServeEngine::update_shares(const TorrentId& id, FileIndex fi,
                                     const std::shared_ptr<ByteSource>& source,
                                     const std::string& file_path) {
@@ -1331,10 +1338,10 @@ void SeekServeEngine::update_shares(const TorrentId& id, FileIndex fi,
     for (auto& [share_id, share] : shares_) {
         if (share.torrent != id || (fi >= 0 && share.file != fi)) continue;
         if (source && share.subtitles) {
-            share.rebuilt = std::make_shared<MkvSubtitleSource>(source, share.subtitles);
+            share.rebuilt = std::make_shared<MkvSubtitleSource>(for_a_device(source), share.subtitles);
             share.server->set_byte_source(share.rebuilt, share_id, 0, file_path);
         } else if (source) {
-            share.server->set_byte_source(source, share_id, 0, file_path);
+            share.server->set_byte_source(for_a_device(source), share_id, 0, file_path);
         } else {
             share.server->remove_byte_source(share_id, 0);
         }
@@ -1380,6 +1387,7 @@ Result<SeekServeEngine::Share> SeekServeEngine::start_share(std::shared_ptr<Stre
     // The share's id is the stream id of its URL: random, like its token.
     auto share_id = random_hex(16);
     server->set_auth_token(random_hex(16));
+    source = for_a_device(std::move(source));
     std::shared_ptr<MkvSubtitleSource> rebuilt;
     if (subtitles) {
         rebuilt = std::make_shared<MkvSubtitleSource>(source, subtitles);

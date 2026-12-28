@@ -136,6 +136,8 @@ public:
     // the fly, an MP4 as a Matroska file made from it (MkvSubtitleSource),
     // or the file as it is when it cannot be;
     // share_subtitles says which. They must be checked_subtitle_track's.
+    // Without, an MP4 leaves out the text track of its chapters, which a TV
+    // shows as a subtitle (Mp4ChapterlessSource, app #645).
     Result<Share> open_share(const TorrentId& id, FileIndex fi,
                              const std::string& bind_address,
                              const std::string& peer_address,
