@@ -54,11 +54,14 @@ Result<void> Mp4ChapterlessSource::look(std::int64_t end, std::chrono::milliseco
 Result<std::vector<std::uint8_t>> Mp4ChapterlessSource::read(std::int64_t offset, std::int64_t len,
                                                              std::chrono::milliseconds wait) {
     if (offset < 0 || len < 0) return make_error_code(errc::invalid_argument);
-    if (auto looked = look(std::min(offset + len, inner_->file_size()), wait); !looked) return looked.error();
+    // First the bytes asked for, which the device waits for anyway: a moov
+    // whose head is still to come may be all here by then.
     auto got = inner_->read(offset, len, wait);
-    if (!got || !looked_.load(std::memory_order_acquire)) return got;
+    if (!got) return got;
     auto& bytes = got.value();
     const auto end = offset + static_cast<std::int64_t>(bytes.size());
+    if (auto looked = look(end, wait); !looked) return looked.error();
+    if (!looked_.load(std::memory_order_acquire)) return got;
     auto type = std::upper_bound(types_.begin(), types_.end(), offset - kTypeSize);
     for (; type != types_.end() && *type < end; ++type) {
         for (std::int64_t i = std::max(*type, offset); i < std::min(*type + kTypeSize, end); ++i) {

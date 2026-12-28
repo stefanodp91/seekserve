@@ -171,6 +171,34 @@ TEST(Mp4ChapterlessSource, OnlyTheTextOfTheChaptersGoes) {
     }
 }
 
+// The head of the moov is what the TV waits for: only when it is here is it
+// known whether the rest is.
+TEST(Mp4ChapterlessSource, WhatIsStillMissingIsNotGivenUpBeforeItsRead) {
+    auto file = fixture("mp4_chapters.mp4");
+    const auto moov = static_cast<std::int64_t>(std::string(file.begin(), file.end()).find("moov")) - 4;
+    auto pieces = std::make_shared<PieceSource>(file);
+    pieces->lose(moov, moov + 7);
+    Mp4ChapterlessSource source(pieces);
+    EXPECT_FALSE(source.read(moov, 64, 0ms));
+    pieces->arrive();
+    EXPECT_EQ(count(served(source, 4096), "trak"), 3);
+
+    pieces->lose(0, 7);
+    Mp4ChapterlessSource from_the_start(pieces);
+    EXPECT_FALSE(from_the_start.read(0, 64, 0ms));
+    pieces->arrive();
+    EXPECT_EQ(count(served(from_the_start, 4096), "trak"), 3);
+}
+
+// Its fragments name the tracks too: without one of them it would be broken.
+TEST(Mp4ChapterlessSource, AFragmentedFileIsServedAsItIs) {
+    auto moov = joined({track(1, "vide", box("tref", names("chap", {3}))), track(3, "text"),
+                        box("mvex", Bytes(8, 0))});
+    auto file = joined({box("ftyp", Bytes(8, 0)), box("moov", moov), box("moof", Bytes(16, 0))});
+    Mp4ChapterlessSource source(std::make_shared<PieceSource>(file));
+    EXPECT_EQ(served(source, 64), file);
+}
+
 TEST(Mp4ChapterlessSource, CancelStopsTheSourceInside) {
     auto pieces = std::make_shared<PieceSource>(fixture("mp4_chapters.mp4"));
     Mp4ChapterlessSource source(pieces);

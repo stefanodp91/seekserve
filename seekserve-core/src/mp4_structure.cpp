@@ -499,6 +499,8 @@ Result<std::vector<std::int64_t>> read_mp4_chapter_boxes(const Mp4Read& read, st
     std::map<std::uint32_t, Box> hidden;  // the text tracks they name
     std::map<std::uint32_t, Box> texts;
     for (const auto& trak : *kids) {
+        // The fragments name the tracks too.
+        if (trak.type == fourcc("mvex")) return std::vector<std::int64_t>{};
         if (trak.type != fourcc("trak")) continue;
         auto tkhd = child(moov, trak, fourcc("tkhd"));
         auto hdlr = path(moov, trak, {fourcc("mdia"), fourcc("hdlr")});
