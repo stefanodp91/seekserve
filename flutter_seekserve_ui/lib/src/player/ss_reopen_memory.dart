@@ -15,9 +15,15 @@ bool ssIsNoTrack(String id) => id == 'no';
 /// does the same. And what is asked during `open()` waits for its turn. So a
 /// choice is kept as soon as it is made. One memory for one player.
 class SsReopenMemory {
+  /// Of a player that plays as it opens, or is there [paused].
+  SsReopenMemory({bool paused = false}) : _openedPaused = paused, _play = !paused;
+
+  /// The film opened paused, for somebody to play it (app #635).
+  final bool _openedPaused;
+
   AudioTrack _audio = AudioTrack.auto();
   SubtitleTrack _subtitle = SubtitleTrack.auto();
-  bool _play = true;
+  bool _play;
 
   AudioTrack get audio => _audio;
   SubtitleTrack get subtitle => _subtitle;
@@ -37,6 +43,10 @@ class SsReopenMemory {
 
   /// Play or pause asked, whichever the player is not doing.
   void askedToPlayOrPause() => _play = !_play;
+
+  /// The memory of the player that tries this film again: paused only if the
+  /// film opened so and nobody played it since.
+  SsReopenMemory next() => SsReopenMemory(paused: _openedPaused && !_play);
 
   /// The stream is about to open again. The player [playing] or not counts,
   /// unless it is already [reopening]: then what was asked meanwhile does.

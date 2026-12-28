@@ -44,6 +44,15 @@ void main() {
   });
 
   group('playing or not', () {
+    test('is asked of the player that tries again only after a film opened paused', () {
+      bool next(SsReopenMemory memory) => memory.next().play;
+      expect(next(SsReopenMemory(paused: true)), isFalse);
+      expect(next(SsReopenMemory(paused: true).next()), isFalse);
+      expect(next(SsReopenMemory(paused: true)..askedToPlay(true)), isTrue);
+      expect(next(SsReopenMemory(paused: true)..askedToPlayOrPause()), isTrue);
+      expect(next(SsReopenMemory()..askedToPlay(false)), isTrue);
+    });
+
     test('is what the player does', () {
       final memory = SsReopenMemory()..reopens(playing: false, reopening: false);
       expect(memory.play, isFalse);

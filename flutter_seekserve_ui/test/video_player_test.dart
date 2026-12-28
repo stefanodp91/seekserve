@@ -42,6 +42,7 @@ void main() {
     ValueNotifier<double>? volume,
     TextScaler textScaler = TextScaler.noScaling,
     String? fontFamily,
+    bool startPaused = false,
   }) async {
     await tester.pumpWidget(
       Directionality(
@@ -58,6 +59,7 @@ void main() {
               initialSubtitle: initialSubtitle,
               torrentFiles: files,
               pauseInBackground: true,
+              startPaused: startPaused,
               onSubtitleHost: onHost,
               streamUrlBuilder: (index) => 'http://127.0.0.1:1/stream/film/$index',
               createVideo: () {
@@ -489,6 +491,68 @@ void main() {
     expect(controls.phase.value, SsPlayerPhase.failed);
     saysNothing();
     await leave(tester);
+  });
+
+  group('a film opened paused', () {
+    /// The torrent did not have enough of the file yet: another player.
+    Future<void> triesAgain(WidgetTester tester) async {
+      final before = videos.length;
+      mpv().saysError('Failed to recognize file format.');
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(FakeMpv.opening * 2);
+      expect(videos.length, before + 1);
+    }
+
+    testWidgets('stays so, and plays when it is asked', (tester) async {
+      await show(tester, startPaused: true);
+      expect(opened(), ['open 00:00 pause']);
+      await loads(tester);
+      expect(controls.playing.value, isFalse);
+      controls.playOrPause();
+      await tester.pump();
+      expect(controls.playing.value, isTrue);
+      await leave(tester);
+    });
+
+    testWidgets('any other plays at once', (tester) async {
+      await show(tester);
+      expect(opened(), ['open 00:00 play']);
+      await leave(tester);
+    });
+
+    testWidgets('stays so when it is tried again', (tester) async {
+      await show(tester, startPaused: true);
+      await triesAgain(tester);
+      expect(opened(), ['open 00:00 pause']);
+      await leave(tester);
+    });
+
+    testWidgets('played by the person, it is tried again playing', (tester) async {
+      await show(tester, startPaused: true);
+      controls.playOrPause();
+      await tester.pump();
+      await triesAgain(tester);
+      expect(opened(), ['open 00:00 play']);
+      await triesAgain(tester);
+      expect(opened(), ['open 00:00 play']);
+      await leave(tester);
+    });
+
+    testWidgets('stays so through a jump', (tester) async {
+      await show(tester, startPaused: true);
+      await jump(tester, const Duration(minutes: 30));
+      expect(opened(), ['open 00:00 pause', 'open 30:00 pause']);
+      await leave(tester);
+    });
+
+    testWidgets('one paused later is tried again playing, as ever', (tester) async {
+      await show(tester);
+      controls.playOrPause();
+      await tester.pump();
+      await triesAgain(tester);
+      expect(opened(), ['open 00:00 play']);
+      await leave(tester);
+    });
   });
 
   group('a film that stands on a seek opens again', () {

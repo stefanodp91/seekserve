@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added — A film opened paused (app #635)
+
+- `SsVideoPlayer.startPaused`: the film opens on its first image and waits for somebody to play it, through a jump and
+  through a stream that is tried again. Off by default. For an app whose film comes back to the phone by itself.
+
 ### Added — Whether the device of a share still reads (app #587)
 
 - `ss_get_share_activity` (`share_activity`): the bytes of the file that the device of a share took so far, over all its

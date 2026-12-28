@@ -104,6 +104,11 @@ class SsVideoPlayer extends StatefulWidget {
   /// before.
   final bool pauseInBackground;
 
+  /// Opens the film paused, on its first image, until somebody plays it (app
+  /// #635). A stream tried again stays so only if nobody did. Off by default:
+  /// the film plays as soon as it opens.
+  final bool startPaused;
+
   /// The words the player shows; in English by default.
   final SsStrings strings;
 
@@ -211,6 +216,7 @@ class SsVideoPlayer extends StatefulWidget {
     this.onBufferingChanged,
     this.onError,
     this.pauseInBackground = false,
+    this.startPaused = false,
     this.strings = const SsStrings(),
     this.showStreamUrl = true,
     this.topBarActions = const [],
@@ -325,6 +331,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
   Future<void> _probeAndPlay() async {
     _start?.cancel();
     _disposePlayer();
+    _reopenKeeps = SsReopenMemory(paused: widget.startPaused);
     final start = _start = SsPlayerStart();
     final url = widget.streamUrl;
     _controls.opening();
@@ -517,7 +524,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     unawaited(_tracks?.cancel());
     _tracks = null;
     _putBack = null;
-    _reopenKeeps = SsReopenMemory();
+    _reopenKeeps = _reopenKeeps.next();
     _subtitleHost?.dispose();
     _subtitleHost = null;
     _reopens?.dispose();
@@ -549,7 +556,10 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     }
     if (!mounted || !identical(player, _player)) return;
     final start = widget.initialPosition;
-    await player.open(Media(url, start: start > Duration.zero ? start : null));
+    await player.open(
+      Media(url, start: start > Duration.zero ? start : null),
+      play: _reopenKeeps.play,
+    );
     watch?.opened();
     if (mounted && identical(player, _player)) _unstick?.watch();
   }

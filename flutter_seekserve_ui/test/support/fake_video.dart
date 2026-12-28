@@ -105,6 +105,8 @@ class FakeMpv extends Fake implements NativePlayer {
     _said.bufferingController.add(buffering);
   }
 
+  void saysError(String error) => _said.errorController.add(error);
+
   Future<void> says(String property, String value) async => _observers[property]?.call(value);
 
   void _uses(Track track) {
