@@ -373,12 +373,25 @@ private:
     bool ask_written(const lt::torrent_handle& handle, bool (WrittenPieces::*what)() const);
     // After a file error: the pieces that were verified and not written.
     void look_for_lost_pieces(const lt::torrent_handle& handle);
+    // A check is what makes libtorrent ask for them again.
+    void check_lost_pieces(const lt::torrent_handle& handle);
     // Which files libtorrent writes to, and no longer to the part file. Asked
     // when an alert says they changed: before it the answer may be an old one.
     void look_at_files_in_place(const lt::torrent_handle& handle);
     // Nothing for a torrent with no such pieces: libtorrent still flushes one
     // already removed.
-    void tell_written(const lt::torrent_handle& handle, void (WrittenPieces::*what)());
+    void tell_written(const lt::torrent_handle& handle,
+                      const std::function<void(WrittenPieces&)>& what);
+    // The queue of the alerts was full: what those lost would have said is
+    // asked again, of every torrent.
+    void make_up_for_lost_alerts(const lt::alerts_dropped_alert& a);
+    void make_up_for_lost_alerts(const lt::alerts_dropped_alert& a, const TorrentId& id,
+                                 const lt::torrent_handle& handle);
+    void take_missed_metadata(const TorrentId& id, const lt::torrent_handle& handle);
+    // The pieces libtorrent has wait for a new flush before they count as
+    // written. False for a torrent being checked: nothing is known of it.
+    bool doubt_written(const lt::torrent_handle& handle);
+    void forget_torrents_gone();
     // One request was answered, with data or with nothing to write.
     void resume_data_answered();
     // Asks for every torrent and waits for the answers, up to

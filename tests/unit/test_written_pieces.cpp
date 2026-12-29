@@ -132,5 +132,62 @@ TEST_F(WrittenPiecesTest, APieceIsInDoubtUntilAFlushOrACheckTellsOfIt) {
     EXPECT_FALSE(pieces.any_in_doubt());
 }
 
+// After lost alerts (app #595).
+TEST_F(WrittenPiecesTest, APieceInDoubtWaitsForAFlushAgain) {
+    pieces.on_verified(0);
+    pieces.on_flushed();
+    pieces.doubt({true}, lt::clock_type::now());
+    EXPECT_FALSE(pieces.has(0, kFile));
+    EXPECT_TRUE(pieces.any_waits());
+    pieces.on_flushed();
+    EXPECT_TRUE(pieces.has(0, kFile));
+}
+
+TEST_F(WrittenPiecesTest, APieceNobodyToldOfIsInDoubt) {
+    EXPECT_FALSE(pieces.any_in_doubt());
+    pieces.doubt({false, true}, lt::clock_type::now());
+    EXPECT_TRUE(pieces.any_in_doubt());
+    pieces.on_flushed();
+    EXPECT_FALSE(pieces.has(0, kFile));
+    EXPECT_TRUE(pieces.has(1, kFile));
+}
+
+TEST_F(WrittenPiecesTest, APieceNoLongerThereIsUnknownAfterADoubt) {
+    pieces.on_verified(0);
+    pieces.doubt({false}, lt::clock_type::now());
+    EXPECT_FALSE(pieces.any_in_doubt());
+    pieces.on_flushed();
+    EXPECT_FALSE(pieces.has(0, kFile));
+}
+
+TEST_F(WrittenPiecesTest, ALostPieceStaysLostAfterADoubt) {
+    pieces.on_verified(0);
+    ASSERT_TRUE(pieces.on_file_error({false}));
+    pieces.doubt({true}, lt::clock_type::now());
+    pieces.on_flushed();
+    EXPECT_FALSE(pieces.has(0, kFile));
+    EXPECT_TRUE(pieces.any_in_doubt());
+}
+
+TEST_F(WrittenPiecesTest, APieceNobodyToldOfCanBeLost) {
+    pieces.doubt({true, false}, lt::clock_type::now());
+    pieces.lose({1});
+    pieces.on_flushed();
+    EXPECT_TRUE(pieces.has(0, kFile));
+    EXPECT_FALSE(pieces.has(1, kFile));
+    EXPECT_TRUE(pieces.any_in_doubt());
+}
+
+// It was in the queue already, and may have ended before the piece came.
+TEST_F(WrittenPiecesTest, AFlushFromBeforeTheDoubtSaysNothing) {
+    const auto before = lt::clock_type::now();
+    const auto then = before + std::chrono::milliseconds(1);
+    pieces.doubt({true}, then);
+    pieces.on_flushed(before);
+    EXPECT_FALSE(pieces.has(0, kFile));
+    pieces.on_flushed(then + std::chrono::milliseconds(1));
+    EXPECT_TRUE(pieces.has(0, kFile));
+}
+
 }  // namespace
 }  // namespace seekserve

@@ -4,6 +4,7 @@ add_library(seekserve-serve STATIC
     src/range_parser.cpp
     src/token_auth.cpp
     src/engine.cpp
+    src/engine_dropped_alerts.cpp
     src/files_downloading.cpp
     src/read_numbers.cpp
     src/upload_tap_watch.cpp

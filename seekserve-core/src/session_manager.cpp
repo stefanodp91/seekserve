@@ -367,6 +367,12 @@ void TorrentSessionManager::on_removed(const lt::torrent_handle& handle) {
     deletion_ended_.notify_all();
 }
 
+void TorrentSessionManager::look_at_deletions() {
+    // Under the lock, or who is about to wait would miss it.
+    std::lock_guard lock(mu_);
+    deletion_ended_.notify_all();
+}
+
 bool TorrentSessionManager::wait_for_deletions(std::unique_lock<std::mutex>& lock,
                                                const TorrentId& id) {
     const auto none_left = [&] {

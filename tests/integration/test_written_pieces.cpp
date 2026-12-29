@@ -10,18 +10,23 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <iostream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include <libtorrent/add_torrent_params.hpp>
+#include <libtorrent/alert_types.hpp>
 #include <libtorrent/create_torrent.hpp>
 #include <libtorrent/hex.hpp>
 #include <libtorrent/load_torrent.hpp>
@@ -34,6 +39,7 @@
 #include <nlohmann/json.hpp>
 
 #include "seekserve/engine.hpp"
+#include "seekserve/logger.hpp"
 
 #include "held_hooks.hpp"
 #include "held_write.hpp"
@@ -293,11 +299,18 @@ protected:
         return answer.get();
     }
 
-    // One file of as many pieces, seeded too.
-    void write_second_torrent() {
-        write(kFilm, content_of(kPiece * kFilePieces, 3), "Second");
+    // One file, seeded too.
+    void write_second_torrent(int pieces = kFilePieces) {
+        write(kFilm, content_of(kPiece * pieces, 3), "Second");
         second_ = torrent_of("Second");
         seed(second_);
+    }
+
+    // The seeder's part of close_redundant_connections off.
+    void keep_the_seeder() {
+        lt::settings_pack sp;
+        sp.set_bool(lt::settings_pack::close_redundant_connections, false);
+        seeder_->apply_settings(sp);
     }
 
     fs::path dir_;
@@ -493,9 +506,7 @@ protected:
     // The connection stays when a file is finished: the next one needs it.
     void SetUp() override {
         WrittenPiecesTest::SetUp();
-        lt::settings_pack sp;
-        sp.set_bool(lt::settings_pack::close_redundant_connections, false);
-        seeder_->apply_settings(sp);
+        keep_the_seeder();
     }
     std::set<FileIndex> whole() const {
         std::set<FileIndex> files;
@@ -1006,6 +1017,228 @@ TEST_F(WrittenPiecesFailedTest, AFailedWriteIsToldBeforeTheFlushThatWaitedForIt)
         ASSERT_FALSE(saved().count(kHeldPiece));
         std::this_thread::sleep_for(10ms);
     }
+}
+
+// The queue of the alerts full, during an event of the engine that takes its
+// time: what the alerts dropped would have said is read again (app #595).
+class WrittenPiecesDroppedAlertsTest : public WrittenPiecesFailedTest {
+protected:
+    static constexpr int kQueue = 50;  // two and three times as long for those of a higher priority
+
+    void configure(SeekServeEngine::Config& config) const override {
+        WrittenPiecesFailedTest::configure(config);
+        config.session.alert_queue_size = kQueue;
+        // Gone at the end of the film, it does not come back in time.
+        config.session.close_redundant_connections = false;
+        config.session.delete_wait_timeout = 20s;
+    }
+
+    void SetUp() override {
+        logger::set_level(logger::level::debug);  // it names the alerts lost
+        WrittenPiecesFailedTest::SetUp();
+        keep_the_seeder();
+        write_second_torrent(kHeldPiece);  // the held piece is the film's alone
+    }
+
+    void TearDown() override {
+        let_alerts_go();
+        WrittenPiecesFailedTest::TearDown();
+        logger::set_level(logger::level::info);
+    }
+
+    // From here on no alert is taken, and the queue is full for every
+    // priority. No event of the engine may be fired meanwhile, as it would
+    // wait too: a pause has one, a choice of files does not. The torrent already
+    // there is slow, or one of its files would be the event.
+    void hold_alerts() {
+        ASSERT_EQ(status().value("alerts_dropped", -1), 0) << "the queue is too short";
+        engine_->set_event_callback([this](const std::string&) {
+            std::unique_lock lock(alerts_mu_);
+            alerts_held_ = true;
+            alerts_cv_.wait(lock, [this] { return alerts_let_go_; });
+        });
+        held_with_ = add(*second_);  // its metadata is an event
+        ASSERT_TRUE(wait_for([&] {
+            std::lock_guard lock(alerts_mu_);
+            return alerts_held_;
+        }));
+        // A choice has a normal alert and a high one, an add a critical one.
+        for (int i = 0; i < 3 * kQueue; ++i) ASSERT_TRUE(engine_->select_file(held_with_, 0));
+        std::this_thread::sleep_for(200ms);
+        for (int i = 0; i < 2 * kQueue; ++i) ASSERT_TRUE(engine_->add_torrent(magnet_of(*second_)));
+    }
+
+    void let_alerts_go() {
+        {
+            std::lock_guard lock(alerts_mu_);
+            alerts_let_go_ = true;
+        }
+        alerts_cv_.notify_all();
+    }
+
+    // The same, and the alerts the engine says it lost.
+    std::set<std::string> let_alerts_go_and_tell() {
+        std::this_thread::sleep_for(300ms);  // what libtorrent still has to say
+        ::testing::internal::CaptureStdout();
+        let_alerts_go();
+        // Of a torrent that is there, whatever became of the film.
+        EXPECT_TRUE(wait_for([&] {
+            return json::parse(engine_->get_status_json(held_with_)).value("alerts_dropped", 0) > 0;
+        }));
+        std::this_thread::sleep_for(200ms);
+        const auto log = ::testing::internal::GetCapturedStdout();
+        std::cout << log;
+        const std::string said = "alerts lost:";
+        std::set<std::string> names;
+        for (auto at = log.find(said); at != std::string::npos; at = log.find(said, at)) {
+            at += said.size();
+            std::istringstream line(log.substr(at, log.find('\n', at) - at));
+            for (std::string name; line >> name;) names.insert(name);
+        }
+        return names;
+    }
+
+    // The held piece was not written: not saved as there, and right in the
+    // file once there is room again.
+    void expect_the_held_piece_again() {
+        ASSERT_TRUE(engine_->pause_torrent(id_));  // a flush, and a save
+        std::this_thread::sleep_for(1s);
+        EXPECT_FALSE(saved().count(kHeldPiece));
+        ASSERT_TRUE(engine_->resume_torrent(id_));
+        EXPECT_TRUE(wait_for([&] { return on_disk(kHeldPiece) == right(kHeldPiece); }))
+            << engine_->get_status_json(id_);
+        EXPECT_TRUE(wait_for([&] { return saved_pieces() == kFilePieces; }, 5s)) << saved_pieces();
+    }
+
+    // The name in it.
+    template <typename Alert>
+    static std::string name() { return lt::alert_name(Alert::alert_type); }
+
+private:
+    std::mutex alerts_mu_;
+    std::condition_variable alerts_cv_;
+    bool alerts_held_ = false;
+    bool alerts_let_go_ = false;
+    TorrentId held_with_;
+};
+
+class WrittenPiecesDroppedLongOtherTest : public WrittenPiecesDroppedAlertsTest {
+protected:
+    // Long enough for the held piece not to be asked before the alerts wait.
+    int other_size() const override { return kPiece * 512; }
+};
+
+// Nobody told the engine of the piece: a whole torrent counts it all the same.
+TEST_F(WrittenPiecesDroppedLongOtherTest, APieceNobodyToldOfIsNotSavedBeforeItIsWritten) {
+    HeldWrite write(kHeldPiece);
+    proxy_.limit_download(kPiece / 2);
+    add();
+    ASSERT_NO_FATAL_FAILURE(hold_alerts());
+    ASSERT_FALSE(write.reached());
+    ASSERT_TRUE(engine_->set_wanted_files(id_, 0, 1));
+    proxy_.limit_download(0);
+    ASSERT_TRUE(wait_for([&] { return write.reached() && verified(); }))
+        << engine_->get_status_json(id_);
+    ASSERT_TRUE(let_alerts_go_and_tell().count(name<lt::piece_finished_alert>()));
+
+    ASSERT_TRUE(engine_->pause_torrent(id_));  // which saves
+    std::this_thread::sleep_for(1s);
+    EXPECT_FALSE(saved().count(kHeldPiece));
+    write.let_go();
+    EXPECT_TRUE(wait_for([&] { return saved_pieces() == kFilePieces; }, 5s)) << saved_pieces();
+}
+
+// Nor of its failure: for libtorrent a torrent that ended is whole, whatever
+// it lacks.
+TEST_F(WrittenPiecesDroppedLongOtherTest, APieceNobodyToldOfAndNotWrittenComesAgain) {
+    HeldWrite write(kHeldPiece);
+    FailedWrite full(kHeldPiece, boost::system::errc::no_space_on_device);
+    proxy_.limit_download(kPiece / 2);
+    add();
+    ASSERT_NO_FATAL_FAILURE(hold_alerts());
+    ASSERT_FALSE(write.reached());
+    ASSERT_TRUE(engine_->set_wanted_files(id_, 0, 1));
+    proxy_.limit_download(0);
+    ASSERT_TRUE(wait_for([&] { return write.reached() && verified(); }))
+        << engine_->get_status_json(id_);
+    write.let_go();
+    ASSERT_TRUE(wait_for([&] { return full.done(); }));
+    const auto lost = let_alerts_go_and_tell();
+    ASSERT_TRUE(lost.count(name<lt::piece_finished_alert>()));
+    ASSERT_TRUE(lost.count(name<lt::file_error_alert>()));
+    expect_the_held_piece_again();
+}
+
+// The error and a change of state, both lost: the piece is not saved as there,
+// and comes again.
+TEST_F(WrittenPiecesDroppedAlertsTest, APieceNobodySaidWasLostComesAgain) {
+    HeldWrite write(kHeldPiece);
+    FailedWrite full(kHeldPiece, boost::system::errc::no_space_on_device);
+    download_with_a_held_write(write, /*behind=*/1);
+    std::this_thread::sleep_for(200ms);
+    proxy_.limit_download(kPiece / 2);
+    ASSERT_NO_FATAL_FAILURE(hold_alerts());
+    proxy_.limit_download(0);  // the second torrent ends: its state changes
+    std::this_thread::sleep_for(1s);
+    write.let_go();
+    ASSERT_TRUE(wait_for([&] { return full.done(); }));
+    const auto lost = let_alerts_go_and_tell();
+    ASSERT_TRUE(lost.count(name<lt::file_error_alert>()));
+    ASSERT_TRUE(lost.count(name<lt::state_changed_alert>()));
+    expect_the_held_piece_again();
+}
+
+TEST_F(WrittenPiecesDroppedAlertsTest, AFileChosenMeanwhileIsReadFromTheFile) {
+    add_and_choose(/*behind=*/-1, kPiece / 2);
+    ASSERT_NO_FATAL_FAILURE(hold_alerts());
+    ASSERT_TRUE(engine_->set_wanted_files(id_, 1, 0));
+    proxy_.limit_download(0);
+    ASSERT_TRUE(wait_for([&] { return verified(); })) << engine_->get_status_json(id_);
+    ASSERT_TRUE(let_alerts_go_and_tell().count(name<lt::file_prio_alert>()));
+
+    // The same stream: another choice would tell of the files by itself.
+    EXPECT_TRUE(wait_for([&] {
+        const int before = status().value("disk_reads", -1);
+        for (int p = 0; p < kFilePieces; ++p) EXPECT_EQ(read(p, 1), right(p, 1)) << p;
+        return status().value("disk_reads", -1) > before;
+    }, 3s)) << engine_->get_status_json(id_);
+}
+
+TEST_F(WrittenPiecesDroppedAlertsTest, ATorrentWhoseMetadataCameMeanwhileHasItsFiles) {
+    write(kFilm, content_of(kPiece * kFilePieces, 4), "Third");
+    const auto third = torrent_of("Third");
+    seed(third);
+    proxy_.limit_download(kPiece / 2);
+    add();
+    ASSERT_NO_FATAL_FAILURE(hold_alerts());
+    proxy_.limit_download(0);
+    const auto added = engine_->add_torrent(magnet_of(*third));
+    ASSERT_TRUE(added);
+    std::this_thread::sleep_for(1500ms);  // its metadata
+    ASSERT_TRUE(let_alerts_go_and_tell().count(name<lt::metadata_received_alert>()));
+
+    EXPECT_TRUE(wait_for([&] {
+        return json::parse(engine_->get_status_json(added.value())).value("has_metadata", false);
+    }, 3s));
+}
+
+// Who waits for the end of a deletion does not wait for the whole limit.
+TEST_F(WrittenPiecesDroppedAlertsTest, AFilmDeletedMeanwhileIsAddedAgain) {
+    add_and_choose(/*behind=*/1);
+    ASSERT_TRUE(wait_for([&] { return verified(); })) << engine_->get_status_json(id_);
+    std::this_thread::sleep_for(200ms);
+    ASSERT_NO_FATAL_FAILURE(hold_alerts());
+    HeldWrite deletion(HeldWrite::kDeletion);
+    ASSERT_TRUE(engine_->remove_torrent(id_, /*delete_files=*/true));
+    ASSERT_TRUE(wait_for([&] { return deletion.reached(); }));
+    auto again = std::async(std::launch::async,
+                            [&] { return engine_->add_torrent(magnet_of(*ti_)).ok(); });
+    std::this_thread::sleep_for(300ms);
+    deletion.let_go();
+    ASSERT_TRUE(let_alerts_go_and_tell().count(name<lt::torrent_removed_alert>()));
+
+    ASSERT_EQ(again.wait_for(5s), std::future_status::ready);
+    EXPECT_TRUE(again.get());
 }
 
 }  // namespace

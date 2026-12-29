@@ -307,7 +307,10 @@ void SeekServeEngine::wire_alerts() {
         });
 
     sessions_->alert_dispatcher().on<lt::alerts_dropped_alert>(
-        [this](const lt::alerts_dropped_alert&) { ++alerts_dropped_; });
+        [this](const lt::alerts_dropped_alert& a) {
+            ++alerts_dropped_;
+            make_up_for_lost_alerts(a);
+        });
 
     // file_completed_alert → cache
     sessions_->alert_dispatcher().on<lt::file_completed_alert>(
@@ -342,7 +345,7 @@ void SeekServeEngine::wire_alerts() {
     // a restored one have them. In order with those answers, in one queue.
     sessions_->alert_dispatcher().on<lt::torrent_checked_alert>(
         [this](const lt::torrent_checked_alert& a) {
-            tell_written(a.handle, &WrittenPieces::on_flushed);
+            tell_written(a.handle, [&](WrittenPieces& p) { p.on_flushed(a.timestamp()); });
             if (auto found = sessions_->id_of(a.handle)) files_looked_at(*found);
         });
 
@@ -353,7 +356,7 @@ void SeekServeEngine::wire_alerts() {
             // new after a save of the same second. Asked before the engine
             // that closes knows of the flush: it waits for the answer too.
             const bool waited = ask_written(a.handle, &WrittenPieces::any_waits);
-            tell_written(a.handle, &WrittenPieces::on_flushed);
+            tell_written(a.handle, [&](WrittenPieces& p) { p.on_flushed(a.timestamp()); });
             if (waited) request_resume_data(a.handle, /*even_if_unchanged=*/true);
             last_flush_done(a.handle);
         });
@@ -2005,10 +2008,11 @@ bool SeekServeEngine::ask_written(const lt::torrent_handle& handle,
     return it != written_.end() && ((*it->second).*what)();
 }
 
-void SeekServeEngine::tell_written(const lt::torrent_handle& handle, void (WrittenPieces::*what)()) {
+void SeekServeEngine::tell_written(const lt::torrent_handle& handle,
+                                   const std::function<void(WrittenPieces&)>& what) {
     std::lock_guard lock(written_mu_);
     auto it = written_.find(handle);
-    if (it != written_.end()) ((*it->second).*what)();
+    if (it != written_.end()) what(*it->second);
 }
 
 void SeekServeEngine::look_for_lost_pieces(const lt::torrent_handle& handle) {
@@ -2028,6 +2032,10 @@ void SeekServeEngine::look_for_lost_pieces(const lt::torrent_handle& handle) {
     const bool ended = st.state == lt::torrent_status::finished ||
                        st.state == lt::torrent_status::seeding;
     if (!ended || st.errc) return;
+    check_lost_pieces(handle);
+}
+
+void SeekServeEngine::check_lost_pieces(const lt::torrent_handle& handle) {
     logger::warn("Engine: a piece of a finished torrent could not be written, checked again");
     handle.force_recheck();
 }

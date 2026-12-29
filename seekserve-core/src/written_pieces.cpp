@@ -13,8 +13,9 @@ void WrittenPieces::on_verified(PieceIndex piece) {
     pieces_[i] = State::verified;
 }
 
-void WrittenPieces::on_flushed() {
+void WrittenPieces::on_flushed(lt::time_point when) {
     std::lock_guard lock(mu_);
+    if (when <= doubted_) return;
     std::replace(pieces_.begin(), pieces_.end(), State::verified, State::written);
 }
 
@@ -32,6 +33,26 @@ bool WrittenPieces::on_file_error(const std::vector<bool>& had) {
 void WrittenPieces::on_files_in_place(std::vector<bool> files) {
     std::lock_guard lock(mu_);
     in_place_ = std::move(files);
+}
+
+void WrittenPieces::doubt(const std::vector<bool>& had, lt::time_point when) {
+    std::lock_guard lock(mu_);
+    if (had.size() > pieces_.size()) pieces_.resize(had.size(), State::unknown);
+    for (std::size_t i = 0; i < pieces_.size(); ++i) {
+        if (pieces_[i] == State::lost) continue;
+        pieces_[i] = i < had.size() && had[i] ? State::verified : State::unknown;
+    }
+    doubted_ = when;
+}
+
+void WrittenPieces::lose(const std::vector<PieceIndex>& pieces) {
+    std::lock_guard lock(mu_);
+    for (const PieceIndex piece : pieces) {
+        if (piece < 0) continue;
+        const auto i = static_cast<std::size_t>(piece);
+        if (i >= pieces_.size()) pieces_.resize(i + 1, State::unknown);
+        pieces_[i] = State::lost;
+    }
 }
 
 void WrittenPieces::forget() {

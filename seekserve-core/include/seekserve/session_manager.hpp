@@ -58,6 +58,8 @@ public:
     // its files deleted or not. Told by who has the alerts: the dispatcher
     // keeps one handler for each type.
     void on_removed(const lt::torrent_handle& handle);
+    // That alert may have been lost: who waits looks again at what is gone.
+    void look_at_deletions();
 
     lt::torrent_handle get_handle(const TorrentId& id) const;
     // The id a torrent was added under, carried in its userdata; nothing for
