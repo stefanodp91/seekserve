@@ -6,22 +6,20 @@ register, roadmap) lives in the app repository, `obsidian-eclipse`, in
 
 ## The state on 2026-12-29
 
-Five commits on `dev` after `82af360`, not published, without a new version number; the app does not pin them yet. The
-changelog says what they change (app #594, #595, #686), the first two are tests alone (app #599, #546, #592).
+The commits on `dev` after `82af360` are not published, without a new version number; the app does not pin them yet. The
+changelog says what they change (for the engine app #594, #595, #630, #686); the first two are tests alone (app #599, #546, #592).
 
 - For the app that takes them: `ss_add_torrent` can wait up to `delete_wait_timeout_ms` (3 s) after a removal with the files,
   so not on its main thread; `SS_ERR_TIMEOUT` from it means "still being deleted, try again".
 - Lost alerts, what stays uncovered: `file_completed_alert` (no event, no save of its own) and the answers with resume data.
-  A piece whose write failed stays in doubt until the engine is told that it came again: with that alert lost too, the
-  whole torrent is not saved until its files are checked.
 - App #592 stays open: the test says more when it fails, why it failed is not known.
 - Seen in the tests, not looked into: when the write of the last piece fails some seconds after the end, the one seeder,
   let go as redundant (`close_redundant_connections`), did not come back within 20 seconds, with no alert lost.
-- Seen passing at `e7e90c4`, offline groups only: in `debug` 445 unit, 44 disk, 55 C API, 210 integration and 43 pending
-  write; in `slim` 441 (one skipped), 44, 55, 205 and 43. Not on a phone, and no Android library was built.
+- Seen passing at `cae6ca7`, offline groups only: in `debug` 450 unit, 45 disk, 55 C API, 211 integration and 43 pending
+  write; in `slim` 446 (one skipped), 45, 55, 206 and 43; the disk group in `tsan` too, with no race. Not on a phone, and no Android library was built.
 - The presets `slim` and `tsan` were configured and built here with nothing to download (vcpkg's local cache).
-  `WrittenPiecesQuotaTest.TheServersStartAgainWhileFilesEnd` shows the race of app #686 only in `tsan`. The other tests
-  were not run there.
+  `WrittenPiecesQuotaTest.TheServersStartAgainWhileFilesEnd` shows the race of app #686 only in `tsan`. The other
+  groups were not run there.
 
 The player (`flutter_seekserve_ui` only, no native code), from the same review: `9ff3d03` (app #277), `ebc024b` (app #605) and
 `453164a` (app #591, its point 3). Not published, not pinned, not tried on a phone.
