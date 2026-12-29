@@ -46,6 +46,7 @@ void main() {
     void Function(Duration position, Duration duration)? onPosition,
     void Function(SsSubtitleChoice choice)? onChosen,
     void Function(int fileIndex)? onFileRequested,
+    void Function(String id, SsSubtitleHost host)? onExtra,
   }) async {
     await tester.pumpWidget(
       Directionality(
@@ -66,6 +67,7 @@ void main() {
               onPosition: onPosition,
               onSubtitleChosen: onChosen,
               onFileSelectRequested: onFileRequested,
+              onExtraSubtitleSelected: onExtra,
               onSubtitleHost: onHost,
               streamUrlBuilder: (index) => 'http://127.0.0.1:1/stream/film/$index',
               createVideo: () {
@@ -1000,6 +1002,29 @@ void main() {
     await loads(tester);
 
     expect(askedSinceOpened(), ['subtitle 2']);
+    await leave(tester);
+  });
+
+  testWidgets('a subtitle of the app comes back too, once, and is no choice of the person', (tester) async {
+    late SsSubtitleHost host;
+    final shown = <(String, SsSubtitleHost)>[];
+    final chosen = <SsSubtitleChoice>[];
+    Future<void> page([SsSubtitleChoice? initial]) => show(
+          tester,
+          initialSubtitle: initial,
+          onHost: (given) => host = given ?? host,
+          onExtra: (id, host) => shown.add((id, host)),
+          onChosen: chosen.add,
+        );
+    await page();
+    await loads(tester);
+    await triesAgain(tester);
+    await page(const SsSubtitleExtra(id: 'translated'));
+    await loads(tester);
+    await loads(tester);
+
+    expect(shown, [('translated', host)]);
+    expect(chosen, isEmpty);
     await leave(tester);
   });
 

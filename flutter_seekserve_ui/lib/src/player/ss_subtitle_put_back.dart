@@ -32,12 +32,11 @@ class SsSubtitlePutBack {
   /// The person chose: there is nothing to put back.
   void chosen() => _done = true;
 
-  /// The person's choice in the player before, that the host gave back late
-  /// (app #591): not one of the host's own, which it shows by itself.
+  /// What the player before showed, that the host gave back late (app #591).
+  /// A file can still change until it is there.
   SsSubtitleChoice? _givenBack() => switch (wanted()) {
-        final SsSubtitleEmbedded track => track,
-        final SsSubtitleNone none => none,
-        _ => null,
+        SsSubtitleFile() => null,
+        final choice => choice,
       };
 
   void _try() {
