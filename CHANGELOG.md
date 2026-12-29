@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Fixed — A film added again right after it was deleted had wrong bytes (app #594, #686)
+
+- libtorrent deletes the files of a removed torrent later: a torrent added meanwhile on the same paths took them for its own
+  and lost them. `ss_add_torrent` now waits until they are gone, for at most `delete_wait_timeout_ms` (new key, 3000).
+- **For an app:** the call can take that long, so not on the thread that draws; `SS_ERR_TIMEOUT` means that this same torrent
+  is still being deleted, and can be tried again. Another torrent is added all the same.
+- The rows of the deleted files leave the index before the torrent does, no longer after: they could be those of the
+  torrent added again.
+
+### Fixed — What the alerts lost to a full queue would have said (app #595)
+
+- They were only counted. A piece the engine was not told of could be saved as there before it was written, and one whose
+  write had failed too. Now the engine asks libtorrent again, for every torrent and only for the kinds of alerts that were
+  lost: the pieces wait for a new flush before they count as written (`WrittenPieces::doubt`), a check, a choice of files, the
+  metadata and a removal are looked at again.
+- Not covered: the event of a file completed (`file_completed`), and an answer with resume data.
+
+### Fixed — The stream server read while it was replaced (app #686)
+
+- `ss_start_server` puts a new stream server in place while other threads may ask for it: a file that ends, the status, a
+  choice of files, a stream's address. They now share it under a lock of its own.
+
 ### Fixed — A TV showed the names of the chapters as subtitles (app #645)
 
 - A share of an MP4 leaves out the text track of its chapters: a TV takes it for a subtitle and shows "Chapter 1" over the
