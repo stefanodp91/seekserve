@@ -163,10 +163,21 @@ TEST_F(WrittenPiecesTest, APieceNoLongerThereIsUnknownAfterADoubt) {
 TEST_F(WrittenPiecesTest, ALostPieceStaysLostAfterADoubt) {
     pieces.on_verified(0);
     ASSERT_TRUE(pieces.on_file_error({false}));
-    pieces.doubt({true}, lt::clock_type::now());
+    pieces.doubt({false}, lt::clock_type::now());
     pieces.on_flushed();
     EXPECT_FALSE(pieces.has(0, kFile));
     EXPECT_TRUE(pieces.any_in_doubt());
+}
+
+TEST_F(WrittenPiecesTest, ALostPieceThatCameAgainWaitsForAFlushAfterADoubt) {
+    pieces.on_verified(0);
+    ASSERT_TRUE(pieces.on_file_error({false}));
+    pieces.doubt({true}, lt::clock_type::now());
+    EXPECT_FALSE(pieces.has(0, kFile));
+    EXPECT_TRUE(pieces.any_waits());
+    pieces.on_flushed();
+    EXPECT_TRUE(pieces.has(0, kFile));
+    EXPECT_FALSE(pieces.any_in_doubt());
 }
 
 TEST_F(WrittenPiecesTest, APieceNobodyToldOfCanBeLost) {

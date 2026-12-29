@@ -36,8 +36,8 @@ public:
     // pieces of the part file to, by index. The others are not in place.
     void on_files_in_place(std::vector<bool> files);
     // Alerts were lost (app #595). `had`: the pieces libtorrent has, by index,
-    // asked before `when`. Each of them waits for a flush again, but those
-    // whose write failed, which only their coming again settles.
+    // asked before `when`. Each of them waits for a flush again, one whose
+    // write had failed too: libtorrent has it only if its hash passed since.
     void doubt(const std::vector<bool>& had, lt::time_point when);
     // Their write failed, whatever was known of them.
     void lose(const std::vector<PieceIndex>& pieces);

@@ -39,8 +39,11 @@ void WrittenPieces::doubt(const std::vector<bool>& had, lt::time_point when) {
     std::lock_guard lock(mu_);
     if (had.size() > pieces_.size()) pieces_.resize(had.size(), State::unknown);
     for (std::size_t i = 0; i < pieces_.size(); ++i) {
-        if (pieces_[i] == State::lost) continue;
-        pieces_[i] = i < had.size() && had[i] ? State::verified : State::unknown;
+        if (i < had.size() && had[i]) {
+            pieces_[i] = State::verified;
+        } else if (pieces_[i] != State::lost) {
+            pieces_[i] = State::unknown;
+        }
     }
     doubted_ = when;
 }
