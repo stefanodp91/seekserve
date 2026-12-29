@@ -30,6 +30,7 @@ static ss_error_t map_error(const std::error_code& ec) {
         case errc::file_not_found:         return SS_ERR_NOT_FOUND;
         case errc::metadata_not_ready:     return SS_ERR_METADATA_PENDING;
         case errc::timeout_waiting_for_piece: return SS_ERR_TIMEOUT;
+        case errc::files_being_deleted:    return SS_ERR_TIMEOUT;
         case errc::io_error:               return SS_ERR_IO;
         case errc::server_already_running: return SS_ERR_ALREADY_RUNNING;
         case errc::cancelled:              return SS_ERR_CANCELLED;

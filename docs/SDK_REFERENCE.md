@@ -589,6 +589,7 @@ These are accepted by the C JSON parser. Use the exact units shown. The [C++ def
 | `ca_cert_file` | Empty | PEM certificate bundle for HTTPS trackers and web seeds. Supply a readable bundle on Android. |
 | `max_concurrent_torrents` | `0` | Keep libtorrent’s active download limit. The limit applies to queued torrents. |
 | `resume_data`, `resume_save_interval` | `false`, `0` s | Persist resume state without peer addresses. Zero interval saves only on lifecycle events. |
+| `delete_wait_timeout_ms` | `3000` ms | How long an add waits for libtorrent to delete the files of torrents removed with theirs. The same torrent, still being deleted after that, is refused with `SS_ERR_TIMEOUT`. |
 | `close_redundant_connections` | `true` | Set false to retain seeds when all currently wanted pieces are present. |
 | `min_reconnect_time`, `tracker_answer_timeout` | `60` s, `30` s | Peer reconnect delay and tracker response timeout |
 | `peer_share_interval` | `0` s | Interval for additional per-peer accounting. Zero disables periodic sampling. |

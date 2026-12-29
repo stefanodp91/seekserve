@@ -24,6 +24,8 @@ class HeldWrite {
 public:
     // In place of a piece: the change of the files' priorities.
     static constexpr int kPriorities = -1;
+    // Or the deletion of the files of a torrent.
+    static constexpr int kDeletion = -3;
 
     explicit HeldWrite(int piece) : HeldWrite(std::set<int>{piece}) {}
     explicit HeldWrite(std::set<int> pieces) {

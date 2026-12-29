@@ -47,6 +47,9 @@ bool seekserve_test_before_write(int piece, libtorrent::storage_error& error) {
 void seekserve_test_before_priorities() {
     seekserve::test::HeldWrite::before(seekserve::test::HeldWrite::kPriorities);
 }
+void seekserve_test_before_deletion() {
+    seekserve::test::HeldWrite::before(seekserve::test::HeldWrite::kDeletion);
+}
 void seekserve_test_before_answer(bool held_others_back) {
     seekserve::test::FailedWrite::before_answer();
     if (held_others_back) seekserve::test::LateAnswers::before();
@@ -171,14 +174,17 @@ protected:
         ASSERT_TRUE(wait_for([&] { return handle.status().state == lt::torrent_status::seeding; }));
     }
 
+    std::string magnet_of(const lt::torrent_info& torrent) const {
+        auto const& v1 = torrent.info_hashes().v1;
+        return "magnet:?xt=urn:btih:" +
+               lt::aux::to_hex({v1.data(), static_cast<std::ptrdiff_t>(v1.size())}) +
+               "&x.pe=127.0.0.1:" + std::to_string(seeder_->listen_port());
+    }
+
     void add() { id_ = add(*ti_); }
 
     TorrentId add(const lt::torrent_info& torrent) {
-        auto const& v1 = torrent.info_hashes().v1;
-        auto added = engine_->add_torrent(
-            "magnet:?xt=urn:btih:" +
-            lt::aux::to_hex({v1.data(), static_cast<std::ptrdiff_t>(v1.size())}) +
-            "&x.pe=127.0.0.1:" + std::to_string(seeder_->listen_port()));
+        auto added = engine_->add_torrent(magnet_of(torrent));
         EXPECT_TRUE(added);
         if (!added) return {};
         const auto id = added.value();
@@ -229,6 +235,20 @@ protected:
 
     std::string right(int piece, FileIndex file = 0) const {
         return (file == 0 ? film_ : other_).substr(static_cast<std::size_t>(piece) * kPiece, kPiece);
+    }
+
+    std::string on_disk(int piece, FileIndex file = 0) {
+        std::string bytes(static_cast<std::size_t>(kPiece), '\0');
+        std::ifstream in(dir_ / "engine" / kFolder / (file == 0 ? kFilm : kOther), std::ios::binary);
+        in.seekg(static_cast<std::streamoff>(piece) * kPiece);
+        in.read(bytes.data(), kPiece);
+        return bytes;
+    }
+
+    // The film as the seeder has it, in its file: a stream may still read one
+    // that was deleted.
+    void expect_the_film_on_disk() {
+        for (int p = 0; p < kFilePieces; ++p) EXPECT_TRUE(on_disk(p) == right(p)) << p;
     }
 
     // The file opened again until every piece of it asked is read from the
@@ -635,12 +655,82 @@ TEST_F(WrittenPiecesNoRoomTest, AFilmDeletedAndAddedAgainIsNotReady) {
     ASSERT_TRUE(wait_for([&] { return whole() == std::set<FileIndex>{0}; }));
     ASSERT_TRUE(engine_->remove_torrent(id_, /*delete_files=*/true));
     EXPECT_FALSE(row(id_));
-    ASSERT_TRUE(wait_for([&] { return !fs::exists(dir_ / "engine" / kFolder / kFilm); }));
 
     download_some();
     EXPECT_FALSE(status().value("offline_ready", true));
     finish_another();
     EXPECT_TRUE(row(id_));
+}
+
+// A film added again right after it was removed with its files, which
+// libtorrent deletes in its own time (app #594).
+class WrittenPiecesDeletionTest : public WrittenPiecesTest {
+protected:
+    // Over the time a deletion is held below.
+    void configure(SeekServeEngine::Config& config) const override {
+        config.session.delete_wait_timeout = 20s;
+    }
+
+    // The whole film, then removed with its files, whose deletion waits.
+    void remove_the_film(const HeldWrite& deletion) {
+        add_and_choose(/*behind=*/1);
+        ASSERT_TRUE(wait_for([&] { return verified(); })) << engine_->get_status_json(id_);
+        ASSERT_TRUE(engine_->remove_torrent(id_, /*delete_files=*/true));
+        ASSERT_TRUE(wait_for([&] { return deletion.reached(); }));
+    }
+};
+
+// Before, the new torrent took the old files for its own, and lost them.
+TEST_F(WrittenPiecesDeletionTest, AFilmDeletedAndAddedAgainHasItsBytes) {
+    HeldWrite deletion(HeldWrite::kDeletion);
+    ASSERT_NO_FATAL_FAILURE(remove_the_film(deletion));
+    auto again = std::async(std::launch::async, [&] { add_and_choose(/*behind=*/1); });
+    EXPECT_EQ(again.wait_for(2s), std::future_status::timeout) << "added over the old files";
+    deletion.let_go();
+    again.get();
+    ASSERT_TRUE(wait_for([&] { return verified(); })) << engine_->get_status_json(id_);
+    EXPECT_TRUE(wait_for([&] { return saved_pieces() == kFilePieces; }, 3s)) << saved_pieces();
+    expect_the_film_on_disk();
+}
+
+class WrittenPiecesStuckDeletionTest : public WrittenPiecesDeletionTest {
+protected:
+    static constexpr auto kLimit = 1s;
+    void configure(SeekServeEngine::Config& config) const override {
+        config.session.delete_wait_timeout = kLimit;
+    }
+};
+
+// A disk that never ends: an error in place of wrong bytes, for that film alone.
+TEST_F(WrittenPiecesStuckDeletionTest, OnlyTheFilmStillBeingDeletedIsRefused) {
+    write_second_torrent();
+    HeldWrite deletion(HeldWrite::kDeletion);
+    ASSERT_NO_FATAL_FAILURE(remove_the_film(deletion));
+
+    const auto timed_add = [&](const lt::torrent_info& torrent) {
+        const auto from = std::chrono::steady_clock::now();
+        auto added = engine_->add_torrent(magnet_of(torrent));
+        return std::make_pair(added, std::chrono::steady_clock::now() - from);
+    };
+    const auto [refused, waited] = timed_add(*ti_);
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error(), make_error_code(errc::files_being_deleted));
+    EXPECT_LT(waited, 10 * kLimit);
+
+    const auto second = timed_add(*second_).first;
+    ASSERT_TRUE(second) << second.error().message();
+    ASSERT_TRUE(engine_->remove_torrent(second.value(), /*delete_files=*/false));
+    const auto [again, waited_again] = timed_add(*second_);
+    EXPECT_TRUE(again);
+    EXPECT_LT(waited_again, kLimit) << "waited once more for a deletion given up";
+    EXPECT_FALSE(engine_->add_torrent(magnet_of(*ti_))) << "never given up for the film itself";
+
+    deletion.let_go();
+    ASSERT_TRUE(wait_for([&] { return !fs::exists(dir_ / "engine" / kFolder / kFilm); }));
+    add_and_choose(/*behind=*/1);
+    ASSERT_TRUE(wait_for([&] { return verified(); })) << engine_->get_status_json(id_);
+    EXPECT_TRUE(wait_for([&] { return saved_pieces() == kFilePieces; }, 3s)) << saved_pieces();
+    expect_the_film_on_disk();
 }
 
 // Subtitles come with the video, wanted as much.
@@ -841,14 +931,6 @@ protected:
     void configure(SeekServeEngine::Config& config) const override {
         // The seeder comes back soon to a torrent that lacks a piece again.
         config.session.min_reconnect_time = 1s;
-    }
-
-    std::string on_disk(int piece, FileIndex file = 0) {
-        std::string bytes(static_cast<std::size_t>(kPiece), '\0');
-        std::ifstream in(dir_ / "engine" / kFolder / (file == 0 ? kFilm : kOther), std::ios::binary);
-        in.seekg(static_cast<std::streamoff>(piece) * kPiece);
-        in.read(bytes.data(), kPiece);
-        return bytes;
     }
 
     // Every piece verified, and the write of the held one failed after that.

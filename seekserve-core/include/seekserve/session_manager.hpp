@@ -1,5 +1,6 @@
 #pragma once
 
+#include <condition_variable>
 #include <memory>
 #include <optional>
 #include <string>
@@ -39,6 +40,12 @@ public:
     TorrentSessionManager(const TorrentSessionManager&) = delete;
     TorrentSessionManager& operator=(const TorrentSessionManager&) = delete;
 
+    // Waits, up to SessionConfig::delete_wait_timeout, for libtorrent to delete
+    // the files of the torrents removed with theirs: it does so later, and
+    // would take those of the new torrent on the same paths (app #594). Of a
+    // magnet the paths are not known yet, so any such torrent counts. After
+    // that errc::files_being_deleted when it is this torrent that still goes;
+    // another one is not waited for any more.
     Result<TorrentId> add_torrent(const AddTorrentParams& params);
     // Adds a torrent again from its resume data (decode_resume_data), under
     // the id it had: the id is not derived from the hashes again, which
@@ -47,6 +54,10 @@ public:
     // a restart is the caller's decision.
     Result<TorrentId> restore_torrent(const TorrentId& id, lt::add_torrent_params params);
     Result<void> remove_torrent(const TorrentId& id, bool delete_files = false);
+    // torrent_removed_alert: the disk has nothing more to do for the torrent,
+    // its files deleted or not. Told by who has the alerts: the dispatcher
+    // keeps one handler for each type.
+    void on_removed(const lt::torrent_handle& handle);
 
     lt::torrent_handle get_handle(const TorrentId& id) const;
     // The id a torrent was added under, carried in its userdata; nothing for
@@ -74,6 +85,9 @@ private:
     static lt::settings_pack make_settings(const SessionConfig& config);
     static void apply_proxy_settings(lt::settings_pack& sp, const ProxyConfig& proxy);
     void load_tracker_cas(const std::string& ca_file);
+    // False when `id` is still being deleted after the wait. `lock` is mu_'s,
+    // let go meanwhile.
+    bool wait_for_deletions(std::unique_lock<std::mutex>& lock, const TorrentId& id);
     // Hex of the v2 hash when there is one, else of the v1 hash.
     static TorrentId id_from_hashes(const lt::info_hash_t& ih);
 
@@ -87,6 +101,14 @@ private:
     std::unique_ptr<lt::session> session_;
     AlertDispatcher dispatcher_;
     std::unordered_map<TorrentId, lt::torrent_handle> handles_;
+    // Removed with their files, which libtorrent may still have to delete.
+    struct Deletion {
+        TorrentId id;
+        lt::torrent_handle handle;
+        bool given_up = false;  // only the same torrent waits for it
+    };
+    std::vector<Deletion> deletions_;
+    std::condition_variable deletion_ended_;
     mutable std::mutex mu_;
 };
 

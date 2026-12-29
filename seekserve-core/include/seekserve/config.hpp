@@ -68,6 +68,9 @@ struct SessionConfig {
     std::chrono::seconds resume_save_interval{0};
     // How long shutdown waits for the last resume data to be written.
     std::chrono::milliseconds resume_flush_timeout{3000};
+    // How long add_torrent waits for the files of the torrents removed with
+    // theirs to be gone (app #594). The caller waits as long.
+    std::chrono::milliseconds delete_wait_timeout{3000};
     ProxyConfig proxy;
 };
 

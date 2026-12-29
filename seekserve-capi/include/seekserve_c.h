@@ -30,6 +30,9 @@ typedef void (*ss_event_callback_t)(const char* event_json, void* user_data);
 //   "resume_save_interval" (int, seconds): how often a torrent that changed
 //     is saved again while the servers run; 0 or absent = only on events
 //     (metadata, a completed file, a pause, ss_engine_destroy).
+// config_json key for a torrent added right after it was removed with its files:
+//   "delete_wait_timeout_ms" (int, milliseconds, default 3000): how long
+//     ss_add_torrent waits for libtorrent to delete them (app #594).
 // config_json keys for the peers of a complete torrent (both optional;
 // without them libtorrent's defaults hold):
 //   "close_redundant_connections" (bool, default true): with every wanted
@@ -123,6 +126,13 @@ SeekServeEngine* ss_engine_create(const char* config_json);
 __attribute__((visibility("default")))
 void ss_engine_destroy(SeekServeEngine* engine);
 
+/* Waits for the files of the torrents removed with delete_files to be gone,
+ * up to delete_wait_timeout_ms, and the calling thread with it: not the one
+ * that draws, where that may take long. SS_ERR_TIMEOUT when after that this
+ * same torrent is still being deleted: nothing is added, and it can be tried
+ * again. Another torrent's files do not stop it. Called inside the event
+ * callback, it waits for itself, as long as the limit: call it from another
+ * thread. */
 __attribute__((visibility("default")))
 ss_error_t ss_add_torrent(SeekServeEngine* engine,
                           const char* uri,
@@ -134,7 +144,7 @@ ss_error_t ss_add_torrent(SeekServeEngine* engine,
  * a private torrent. The id, the trackers and the address kept for the next
  * start stay the magnet's. A torrent already here that still waits for its
  * metadata takes it. A file that cannot be read, or of another torrent, is
- * not used: the magnet is added alone. */
+ * not used: the magnet is added alone. It waits as ss_add_torrent does. */
 __attribute__((visibility("default")))
 ss_error_t ss_add_torrent_with_file(SeekServeEngine* engine,
                                     const char* magnet,

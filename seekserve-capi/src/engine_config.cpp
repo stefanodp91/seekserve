@@ -168,6 +168,10 @@ std::optional<SeekServeEngine::Config> engine_config(const char* config_json) {
                 std::chrono::milliseconds(j["urgent_horizon_ms"].get<int>());
         if (j.contains("urgent_floor_bytes"))
             config.scheduler.urgent_floor_bytes = j["urgent_floor_bytes"].get<std::int64_t>();
+        // After every other key too (app #594).
+        if (j.contains("delete_wait_timeout_ms"))
+            config.session.delete_wait_timeout =
+                std::chrono::milliseconds(j["delete_wait_timeout_ms"].get<int>());
         // The last: a wrong value costs no other key.
         if (j.contains("log_to_system") && j["log_to_system"].get<bool>()) {
             // Only when the app asks, in its debug builds: a release keeps the

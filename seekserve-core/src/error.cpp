@@ -22,6 +22,7 @@ public:
             case errc::invalid_argument: return "invalid argument";
             case errc::io_error: return "I/O error";
             case errc::cancelled: return "cancelled";
+            case errc::files_being_deleted: return "files still being deleted";
             default: return "unknown error";
         }
     }

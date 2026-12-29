@@ -19,6 +19,7 @@ enum class errc {
     invalid_argument,
     io_error,
     cancelled,
+    files_being_deleted,
 };
 
 const std::error_category& seekserve_category() noexcept;

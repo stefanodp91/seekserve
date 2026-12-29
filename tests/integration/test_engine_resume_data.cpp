@@ -16,7 +16,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -464,6 +466,56 @@ TEST_F(EngineResumeDataTest, ARemovedTorrentLeavesNoResumeData) {
     EXPECT_TRUE(reader.list_torrent_uris().empty());
 }
 
+// While it lives, does `what` when a torrent has just left the session.
+class AtTheRemoval {
+public:
+    explicit AtTheRemoval(std::function<void()> what) : what_(std::move(what)) { current() = this; }
+    ~AtTheRemoval() { current() = nullptr; }
+    AtTheRemoval(const AtTheRemoval&) = delete;
+    AtTheRemoval& operator=(const AtTheRemoval&) = delete;
+
+    static void reached() {
+        if (auto* here = current().load()) here->what_();
+    }
+
+private:
+    static std::atomic<AtTheRemoval*>& current() {
+        static std::atomic<AtTheRemoval*> here{nullptr};
+        return here;
+    }
+    std::function<void()> what_;
+};
+
+// From here on somebody may add it again, and the rows are the new torrent's
+// (app #686): those of the files deleted have gone before.
+TEST_F(EngineResumeDataTest, TheRowsOfTheFilesDeletedGoBeforeTheTorrent) {
+    const auto rows = [&] { return OfflineCacheManager(config_.cache).list_cached().size(); };
+    SeekServeEngine engine(config_);
+    const auto id = engine.add_torrent(make_torrent(dir_, "a.mkv", 7));
+    ASSERT_TRUE(id);
+    ASSERT_TRUE(wait_for([&] { return rows() == 1; }));
+
+    std::optional<std::size_t> left;
+    {
+        AtTheRemoval removal([&] { left = rows(); });
+        ASSERT_TRUE(engine.remove_torrent(id.value(), /*delete_files=*/true));
+    }
+    ASSERT_TRUE(left);
+    EXPECT_EQ(*left, 0u);
+}
+
+TEST_F(EngineResumeDataTest, ATorrentThatIsNotThereLosesNoRow) {
+    SeekServeEngine engine(config_);
+    FileInfo file;
+    file.index = 0;
+    file.path = "a.mkv";
+    file.size = kSize;
+    OfflineCacheManager(config_.cache).on_torrent_added("another", {file});
+
+    EXPECT_FALSE(engine.remove_torrent("another", /*delete_files=*/true));
+    EXPECT_EQ(OfflineCacheManager(config_.cache).list_cached().size(), 1u);
+}
+
 // --- Starting again from the resume data (P2b-02) ---
 
 // The point of it all: after a restart the engine knows the torrent's files
@@ -854,6 +906,8 @@ TEST_F(EngineResumeDataTest, ARestoredTorrentKeepsTheIdItHad) {
 
 } // namespace
 } // namespace seekserve
+
+void seekserve_test_torrent_removed() { seekserve::AtTheRemoval::reached(); }
 
 void seekserve_test_torrent_added() {
 #ifndef SEEKSERVE_SMALL_SQLITE

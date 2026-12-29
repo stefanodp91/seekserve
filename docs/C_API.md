@@ -81,6 +81,7 @@ Downloads, sharing and resume data:
 | `max_concurrent_torrents` | 0 = libtorrent's (3) | How many queued torrents download at once |
 | `resume_data` | `false` | Keep each torrent's resume data, without peer addresses, and restore torrents from it, paused |
 | `resume_save_interval` | 0 = only on events | Seconds between saves of a torrent that changed |
+| `delete_wait_timeout_ms` | 3000 | How long an add waits for the files of torrents removed with theirs to be deleted; the caller waits as long |
 | `close_redundant_connections` | `true` | With every wanted piece there, disconnect the seeds; `false` keeps them for the next file of a pack |
 | `min_reconnect_time` | 60 | Seconds before a peer that was let go is taken back |
 | `tracker_answer_timeout` | 30 | Seconds a tracker has to answer before it counts as not reached |
@@ -104,6 +105,9 @@ needed: the default locations do not exist there, and OpenSSL ignores
 ```c
 // Add torrent from .torrent file path or magnet URI
 // out_torrent_id: buffer for hex torrent ID (40 chars + null)
+// Waits up to delete_wait_timeout_ms for the files of the torrents removed
+// with delete_files to be gone. SS_ERR_TIMEOUT when this same torrent is still
+// being deleted: try again. Never from inside the event callback.
 ss_error_t ss_add_torrent(SeekServeEngine* engine, const char* uri,
                            char* out_torrent_id, int32_t out_torrent_id_len);
 

@@ -376,8 +376,11 @@ void SeekServeEngine::wire_alerts() {
         [this](const lt::torrent_removed_alert& a) {
             tell_written(a.handle, &WrittenPieces::forget);
             last_flush_done(a.handle);
-            std::lock_guard lock(written_mu_);
-            written_.erase(a.handle);
+            {
+                std::lock_guard lock(written_mu_);
+                written_.erase(a.handle);
+            }
+            sessions_->on_removed(a.handle);
         });
 
     // Nothing changed since the last save, no metadata yet, torrent gone.
@@ -523,9 +526,10 @@ Result<void> SeekServeEngine::remove_torrent(const TorrentId& id, bool delete_fi
         finished_files_.erase(id);
     }
     catalog_.remove(id);
-    auto removed = sessions_->remove_torrent(id, delete_files);
-    if (removed && delete_files) cache_->on_files_deleted(id);
-    return removed;
+    // Before the torrent goes: added again right after, it has rows of its
+    // own (app #686).
+    if (delete_files && sessions_->has_torrent(id)) cache_->on_files_deleted(id);
+    return sessions_->remove_torrent(id, delete_files);
 }
 
 Result<void> SeekServeEngine::pause_torrent(const TorrentId& id) {

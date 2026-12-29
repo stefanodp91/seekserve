@@ -9,9 +9,13 @@
 bool seekserve_test_before_write(int piece, libtorrent::storage_error& error);
 // Before a file goes from the part file to its own.
 void seekserve_test_before_priorities();
+// Before the files of a torrent are deleted.
+void seekserve_test_before_deletion();
 // Before the end of a job is told, on the thread that did it.
 void seekserve_test_before_answer(bool held_others_back);
 
 // seekserve-integration-tests: a torrent added is in the session, and the engine
 // has not written its row yet.
 void seekserve_test_torrent_added();
+// A torrent has left the session, whose manager still holds its lock.
+void seekserve_test_torrent_removed();

@@ -11,6 +11,7 @@
 
 #include "seekserve/logger.hpp"
 
+#include <algorithm>
 
 // WebRTC talks to its peers over UDP, outside the SOCKS proxy: with WebTorrent
 // not asked for, a libtorrent built with it must not reach an app.
@@ -269,7 +270,8 @@ Result<TorrentId> TorrentSessionManager::add_torrent(const AddTorrentParams& par
     // has it, and when libtorrent adds a hash with the metadata.
     auto id = id_from_hashes(atp.ti ? atp.ti->info_hashes() : atp.info_hashes);
     {
-        std::lock_guard lock(mu_);
+        std::unique_lock lock(mu_);
+        if (!wait_for_deletions(lock, id)) return make_error_code(errc::files_being_deleted);
         atp.userdata = lt::client_data_t(&ids_.try_emplace(id, id).first->second);
     }
     // After the id, which stays the magnet's: the file of a hybrid also has
@@ -343,10 +345,52 @@ Result<void> TorrentSessionManager::remove_torrent(const TorrentId& id, bool del
         flags = lt::session::delete_files;
     }
 
-    session_->remove_torrent(it->second, flags);
+    if (delete_files) deletions_.push_back({id, it->second});
+    try {
+        session_->remove_torrent(it->second, flags);
+    } catch (...) {
+        if (delete_files) deletions_.pop_back();
+        throw;
+    }
     handles_.erase(it);
     logger::info("TorrentSessionManager: removed torrent {}", id);
     return Result<void>{};
+}
+
+void TorrentSessionManager::on_removed(const lt::torrent_handle& handle) {
+    {
+        std::lock_guard lock(mu_);
+        deletions_.erase(std::remove_if(deletions_.begin(), deletions_.end(),
+                                        [&](const Deletion& d) { return d.handle == handle; }),
+                         deletions_.end());
+    }
+    deletion_ended_.notify_all();
+}
+
+bool TorrentSessionManager::wait_for_deletions(std::unique_lock<std::mutex>& lock,
+                                               const TorrentId& id) {
+    const auto none_left = [&] {
+        // The jobs of the disk hold their torrent: a handle no longer valid
+        // has none left, even if nobody told.
+        deletions_.erase(std::remove_if(deletions_.begin(), deletions_.end(),
+                                        [](const Deletion& d) { return !d.handle.is_valid(); }),
+                         deletions_.end());
+        return std::none_of(deletions_.begin(), deletions_.end(),
+                            [&](const Deletion& d) { return d.id == id || !d.given_up; });
+    };
+    if (deletion_ended_.wait_for(lock, config_.delete_wait_timeout, none_left)) return true;
+
+    const bool this_one = std::any_of(deletions_.begin(), deletions_.end(),
+                                      [&](const Deletion& d) { return d.id == id; });
+    if (this_one) {
+        logger::warn("TorrentSessionManager: torrent {} not added, its files are still being deleted",
+                     id);
+        return false;
+    }
+    logger::warn("TorrentSessionManager: the files of another torrent are still being deleted, "
+                 "not waited for any more");
+    for (auto& deletion : deletions_) deletion.given_up = true;
+    return true;
 }
 
 std::shared_ptr<PeerShareBook> TorrentSessionManager::peer_share(const TorrentId& id) const {

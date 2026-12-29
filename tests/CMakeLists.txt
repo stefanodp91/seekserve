@@ -85,7 +85,8 @@ endfunction()
 
 # --- Integration tests ---
 seekserve_hooked_source(seekserve-core/src/session_manager.cpp
-    "logger::info(\"TorrentSessionManager: added torrent {}\"" "seekserve_test_torrent_added()")
+    "logger::info(\"TorrentSessionManager: added torrent {}\"" "seekserve_test_torrent_added()"
+    "logger::info(\"TorrentSessionManager: removed torrent {}\"" "seekserve_test_torrent_removed()")
 
 add_executable(seekserve-integration-tests
     "${CMAKE_CURRENT_BINARY_DIR}/held_session_manager.cpp"
@@ -172,7 +173,8 @@ seekserve_hooked_source(extern/libtorrent/src/mmap_storage.cpp
     "if (!seekserve_test_before_write(static_cast<int>(piece), error)) return -1"
     "// extend our file priorities in case it's truncated" "seekserve_test_before_priorities()")
 seekserve_hooked_source(extern/libtorrent/src/mmap_disk_io.cpp
-    "m_completed_jobs.append(m_ios, std::move(jobs))" "seekserve_test_before_answer(ret > 0)")
+    "m_completed_jobs.append(m_ios, std::move(jobs))" "seekserve_test_before_answer(ret > 0)"
+    "j->storage->delete_files(a.flags, j->error)" "seekserve_test_before_deletion()")
 
 add_executable(seekserve-disk-tests
     integration/test_written_pieces.cpp
