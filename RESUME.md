@@ -23,6 +23,16 @@ changelog says what they change (app #594, #595, #686), the first two are tests 
   `WrittenPiecesQuotaTest.TheServersStartAgainWhileFilesEnd` shows the race of app #686 only in `tsan`. The other tests
   were not run there.
 
+The player (`flutter_seekserve_ui` only, no native code), from the same review: `9ff3d03` (app #277), `ebc024b` (app #605) and
+`453164a` (app #591, its point 3). Not published, not pinned, not tried on a phone.
+
+- Seen passing at `453164a`: 399 tests, `flutter analyze` clean. They drive the whole widget with a player that is not mpv
+  (`test/support/fake_video.dart`): that mpv numbers the tracks as they come is known, not tested here.
+- App #277 stays open: the tests show the hole in the code, not the case seen. What stays uncovered: media_kit says nothing of a
+  stop right after a pause (`isBufferingStateChangeAllowed`), so the player is not looked at then.
+- To look at on a phone: a film over a slow source must not open again at each wait (`stood on a seek: opened again` in the
+  log); a subtitle file chosen while the film loads; a pause followed at once by a jump.
+
 ## The state on 2026-12-26
 
 `dev` holds the whole of 0.6.0 (pull request 1, up to `354421f`), the engine fixes made here up to `4562fad`, and those

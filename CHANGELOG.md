@@ -24,6 +24,31 @@
 - `ss_start_server` puts a new stream server in place while other threads may ask for it: a file that ends, the status, a
   choice of files, a stream's address. They now share it under a lock of its own.
 
+### Fixed — A film that stopped for good with its data in memory (app #277)
+
+- With `unstickAfter`, the player stopped watching a film as soon as it saw it going, even for an instant. Now it looks again
+  each time the player says it stops, and opens the stream again where it is after `unstickAfter`.
+- Never while it is paused or waits for data, nor with less than `unstickAfter` of the film in memory
+  (`demuxer-cache-duration`); and after an opening of its own, not again until the film went that long without a stop.
+- For an app that uses `SsPlayerUnstick` itself: give the player's `buffering` to the new `loads`, in place of `look`.
+- The case seen on a phone has not been seen again: this closes the hole found in the code.
+
+### Fixed — A subtitle or a pause asked while the film loads (app #605)
+
+- A subtitle file chosen before the film listed its tracks took the number of one of them. It is now asked of the player
+  after them, once, also through a jump; the menu ticks it meanwhile.
+- **For an app:** `onSubtitleChosen` comes at the tap, no longer once the player has opened the subtitle: it says what the
+  person wants, also of a file that then does not open. `SsSubtitleHost.showFile` comes back at once while the film loads.
+- A pause that waits behind a slow command stays when the stream opens again, after a jump or by itself.
+- After a jump, a track the film lists late goes back too.
+- `initialSubtitle` with a track: when its number is of another language, or not there, the only track of its language goes
+  back; with none or more than one, the film's default stays.
+
+### Fixed — A track chosen did not come back in a player that started again by itself (app #591)
+
+- `initialSubtitle` given after the new player is there counts until it has loaded the file, for a track of the film or none
+  as for a file. A choice of the host's own stays its own to show.
+
 ### Fixed — A TV showed the names of the chapters as subtitles (app #645)
 
 - A share of an MP4 leaves out the text track of its chapters: a TV takes it for a subtitle and shows "Chapter 1" over the
