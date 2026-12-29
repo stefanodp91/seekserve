@@ -8,5 +8,6 @@ trap 'rm -rf "$scratch"' EXIT
 cd "$scratch"
 export TMPDIR="$PWD/"
 "$tests/seekserve-unit-tests"
+"$tests/seekserve-disk-tests"
 "$tests/seekserve-capi-tests" --gtest_filter='-CApiTest.CreateWithNullConfig:CApiTest.CreateWithEmptyConfig:CApiTest.CreateWithInvalidJson'
-"$tests/seekserve-integration-tests" --gtest_filter='HttpRangeServer*:StressTest.*:TrackerCas.*:HybridTorrent.*:EngineStreaming*:EngineShare*:EngineFileShare*:EngineResumeData*:PrivateMagnet.*:MultiFileTorrent.*:LoopbackSocks5.*:PassengerLeads.*:Mp4Index.*:StuckBlocks*:Reannounce.*:UploadTap*'
+"$tests/seekserve-integration-tests" --gtest_filter='HttpRangeServer*:ControlApiLimits*:StressTest.*:TrackerCas.*:HybridTorrent.*:EngineStreaming*:EngineTick*:EngineShare*:EngineFileShare*:EngineResumeData*:PrivateMagnet.*:MultiFileTorrent.*:LoopbackSocks5.*:PassengerLeads.*:Mp4Index.*:StuckBlocks*:Reannounce.*:UploadTap*'
