@@ -617,6 +617,49 @@ void main() {
     });
   });
 
+  // App #277: the film stands with its data in memory, and the player has not
+  // got to the jump yet.
+  group('a jump behind a subtitle that takes long to open', () {
+    Future<void> standsBeforeIt(WidgetTester tester, {Duration? after}) async {
+      final opens = Completer<void>();
+      await show(tester, files: [_subtitleFile]);
+      await loads(tester);
+      goes();
+      await turns(tester);
+      if (after != null) {
+        controls.seekTo(after);
+        await tester.pump();
+      }
+      mpv().subtitleOpens = opens.future;
+      controls
+        ..selectSubtitle('external:3')
+        ..seekTo(const Duration(minutes: 40));
+      stands();
+      mpv().properties['demuxer-cache-duration'] = '171.250000';
+      mpv().saysBuffering(true);
+      await turns(tester);
+      mpv().subtitleOpens = null;
+      opens.complete();
+      await tester.pump(FakeMpv.opening * 4);
+    }
+
+    testWidgets('is where the stream opens again, once', (tester) async {
+      await standsBeforeIt(tester);
+      expect(opened(), ['open 00:00 play', 'open 40:00 play']);
+
+      await turns(tester);
+      expect(opened(), hasLength(2));
+      await leave(tester);
+    });
+
+    testWidgets('counts more than the jump before it', (tester) async {
+      await standsBeforeIt(tester, after: const Duration(minutes: 20));
+
+      expect(opened(), ['open 00:00 play', 'open 40:00 play']);
+      await leave(tester);
+    });
+  });
+
   // App #605: media_kit does one thing at a time, and until its turn comes the
   // player still says it plays.
   group('a pause behind a subtitle that takes long to open', () {

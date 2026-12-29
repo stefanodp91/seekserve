@@ -125,7 +125,13 @@ class FakePlayer implements Player {
 
   /// media_kit says the new point when mpv gets there: here a test does.
   @override
-  Future<void> seek(Duration duration) async => asked.add('seek ${formatDuration(duration)}');
+  Future<void> seek(Duration duration) async {
+    asked.add('seek ${formatDuration(duration)}');
+    await seekDone;
+  }
+
+  /// A seek waits for this, and fails with it.
+  Future<void>? seekDone;
 
   @override
   Future<void> setAudioTrack(AudioTrack track) async {

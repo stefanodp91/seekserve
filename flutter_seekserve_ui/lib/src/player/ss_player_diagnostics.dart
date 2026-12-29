@@ -89,8 +89,9 @@ class SsPlayerWatch {
     _life.reach(SsPlayerStage.unstuck);
   }
 
-  /// The unstick saw the video going on the screen and stopped reading the
-  /// player ([SsPlayerUnstick], app BUG-274).
+  /// The unstick saw the video going on the screen and reads the player no
+  /// more until it stops again ([SsPlayerUnstick], app BUG-274, #277): only
+  /// the first time is told.
   void going() => _life.reach(SsPlayerStage.going);
 
   /// An error of the player, also one it tries again by itself.

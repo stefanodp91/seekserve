@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_seekserve/seekserve.dart';
 import 'package:flutter_seekserve_ui/flutter_seekserve_ui.dart';
@@ -120,13 +122,52 @@ void main() {
       expect(told, [true, false]);
     });
 
-    test('opens the stream again for a jump', () async {
+    test('has a jump to take until the player has done it', () async {
+      final done = Completer<void>();
+      open.player.seekDone = done.future;
+      expect(controls.takeJump(), isNull);
       controls
+        ..seekTo(_film)
+        ..seekTo(_minute);
+      expect(controls.takeJump(), _minute, reason: 'the last one');
+      expect(controls.takeJump(), isNull, reason: 'taken');
+      done.complete();
+      await pumpEventQueue();
+      expect(sought, isEmpty, reason: 'the stream opens again there');
+
+      controls.seekTo(_minute);
+      await pumpEventQueue();
+      expect(controls.takeJump(), isNull, reason: 'done');
+      expect(sought, [_minute]);
+    });
+
+    test('forgets a jump the player could not do, or one of another player', () async {
+      final said = <Object>[];
+      runZonedGuarded(() {
+        open.player.seekDone = Future.error(StateError('no seek'));
+        controls.seekTo(_minute);
+      }, (error, _) => said.add(error));
+      await pumpEventQueue();
+      expect(said, hasLength(1), reason: 'still told');
+      expect(controls.takeJump(), isNull);
+      expect(sought, isEmpty);
+
+      open.player.seekDone = Completer<void>().future;
+      controls.seekTo(_minute);
+      _Opened().to(controls);
+      expect(controls.takeJump(), isNull);
+    });
+
+    test('opens the stream again for a jump', () async {
+      open.player.seekDone = Completer<void>().future;
+      controls
+        ..seekTo(_film)
         ..stands(true)
         ..seekTo(_minute);
       await Future<void>.delayed(Duration.zero);
       expect(reopened, [_minute]);
       expect(sought, isEmpty);
+      expect(controls.takeJump(), isNull, reason: 'that before counts no more');
     });
 
     test('a plain jump is told once the player has it', () async {

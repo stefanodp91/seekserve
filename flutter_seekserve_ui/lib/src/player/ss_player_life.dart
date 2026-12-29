@@ -30,8 +30,7 @@ enum SsPlayerStage {
   unstuck,
 
   /// The unstick saw the image on the screen and the video going, and reads
-  /// the player no more: a player that stands after it is not opened again
-  /// (app BUG-274).
+  /// the player no more until it stops again (app BUG-274, #277).
   going,
 
   /// It started to go.

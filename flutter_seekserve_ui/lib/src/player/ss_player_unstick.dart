@@ -182,6 +182,9 @@ class SsPlayerUnstick {
   bool _over = false;
   bool _reading = false;
 
+  /// The player said something new during a read: it is read again after it.
+  bool _lookAgain = false;
+
   /// The video is not going yet, since the last event.
   bool _waits = false;
 
@@ -263,7 +266,12 @@ class SsPlayerUnstick {
   /// The player says something new of its loading: read now, not at the next
   /// turn, or a film that goes would still be told as loading.
   void look() {
-    if (_waits) unawaited(_check());
+    if (!_waits) return;
+    if (_reading) {
+      _lookAgain = true;
+    } else {
+      unawaited(_check());
+    }
   }
 
   /// No more reads of this player.
@@ -317,6 +325,10 @@ class SsPlayerUnstick {
     } finally {
       _reading = false;
     }
+    if (_lookAgain) {
+      _lookAgain = false;
+      return look();
+    }
     if (_over || event != _events) return;
     if (motion == null) {
       _standingSince = null;
@@ -326,7 +338,11 @@ class SsPlayerUnstick {
     // The film went on from there: later it stands where it is.
     if (motion.goes && settled) _target = null;
     if (motion.goes && (motion.visible || !_wantsImage)) {
-      if (!settled) return;
+      if (!settled) {
+        // Nobody asked it a seek that may not have begun.
+        if (_stopped) _sayLoading(false);
+        return;
+      }
       _waits = false;
       _went = true;
       _goingSince = _elapsed();

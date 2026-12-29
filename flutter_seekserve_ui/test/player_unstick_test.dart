@@ -637,6 +637,20 @@ void main() {
         expect(targets, [const Duration(minutes: 6)]);
       });
 
+      // A jump in between would open the stream again, for nothing.
+      test('after a stop of an instant it does not load any more', () async {
+        await stops(withFilm);
+        expect(loading, [true]);
+        now += const Duration(milliseconds: 100);
+        motion = going;
+        unstick.loads(false);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(loading, [true, false]);
+        await go(1);
+        expect(timers.where((t) => t.isActive), isEmpty);
+      });
+
       test('it is not read again only because it no longer loads', () async {
         unstick.loads(false);
 
@@ -669,6 +683,7 @@ void main() {
           },
           onStuck: (_) => stuck++,
           onGoing: () => wentOnScreen++,
+          onLoading: loading.add,
           elapsed: () => now,
           startPeriodicTimer: fakePeriodic,
         )..arm();
@@ -683,6 +698,23 @@ void main() {
 
         expect(wentOnScreen, 0);
         expect(timers.last.isActive, isTrue);
+      });
+
+      test('goes on again does not say it loads', () async {
+        const stopped = SsPlayerMotion(
+          paused: false,
+          idle: true,
+          waitingForData: false,
+          visible: true,
+        );
+        await readAndAnswer(going);
+        slow
+          ..loads(true)
+          ..loads(false);
+        await answer(stopped);
+        expect(loading, isEmpty, reason: 'read before it went on');
+        await answer(going);
+        expect(loading, isEmpty);
       });
 
       test('is paused does not open the stream again', () async {

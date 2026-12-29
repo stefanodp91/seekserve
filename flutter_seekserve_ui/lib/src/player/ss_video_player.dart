@@ -511,8 +511,8 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
       after: after,
       onStuck: (target) {
         if (!isMine()) return;
-        // Where it was asked or, for none, where the player is or goes.
-        final to = target ?? timeline.position;
+        // The last place asked or, for none, where the player is or goes.
+        final to = _controls.takeJump() ?? target ?? timeline.position;
         watch?.unstuck(to);
         unawaited(_reopenAt(to));
       },

@@ -102,6 +102,9 @@ class SsPlayerControlsController implements SsPlayerControls {
 
   /// Counts the jumps: only the last one says where the film goes.
   int _jumps = 0;
+
+  /// Where a plain seek goes that the player has not done yet.
+  Duration? _jumpsTo;
   bool _saidBuffering = false;
 
   @override
@@ -248,6 +251,7 @@ class SsPlayerControlsController implements SsPlayerControls {
     _player = null;
     _inUse = null;
     _waitingSubtitle = null;
+    _jumpsTo = null;
   }
 
   void dispose() {
@@ -314,17 +318,36 @@ class SsPlayerControlsController implements SsPlayerControls {
     // seek would queue behind it.
     final waits = _loads || timeline.isReopening;
     if (reopen != null && waits) {
+      _jumpsTo = null;
       unawaited(reopen(target));
       // Where the film goes: the player says nothing until it is there.
       position.value = timeline.position;
     } else {
-      unawaited(
-        player.seek(target).then((_) {
-          if (jump == _jumps && identical(player, _player)) _config.onSought?.call(target);
-        }),
-      );
+      unawaited(_seek(player, target, jump));
     }
     _config.onSeek?.call(target);
+  }
+
+  Future<void> _seek(Player player, Duration target, int jump) async {
+    bool isLast() => jump == _jumps && identical(player, _player);
+    _jumpsTo = target;
+    try {
+      await player.seek(target);
+    } finally {
+      if (isLast()) _jumpsTo = null;
+    }
+    if (isLast()) _config.onSought?.call(target);
+  }
+
+  /// Where a jump goes that still waits behind another command, for a stream
+  /// that opens again there: the player's own seek then says nothing more
+  /// (app #277). Null when none waits.
+  Duration? takeJump() {
+    final target = _jumpsTo;
+    if (target == null) return null;
+    _jumpsTo = null;
+    _jumps++;
+    return target;
   }
 
   /// Counted from where the player is, or goes while it gets there (app
