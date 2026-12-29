@@ -568,6 +568,42 @@ void main() {
       await leave(tester);
     });
 
+    testWidgets('is not lost to the answer to what was chosen before it', (tester) async {
+      await show(tester, files: [_subtitleFile]);
+      await loads(tester);
+      await beginJump(tester, const Duration(minutes: 30));
+      controls
+        ..selectSubtitle('off')
+        ..selectSubtitle('external:3');
+      await tester.pump(FakeMpv.opening * 2);
+      expect(controls.subtitles.value.selectedId, 'external:3');
+      await loads(tester, at: const Duration(minutes: 30));
+
+      expect(askedSinceOpened(), ['subtitle no', file]);
+      await leave(tester);
+    });
+
+    testWidgets('still waits after another jump', (tester) async {
+      await show(tester, files: [_subtitleFile]);
+      await loads(tester);
+      await beginJump(tester, const Duration(minutes: 30));
+      controls
+        ..selectSubtitle('off')
+        ..selectSubtitle('external:3');
+      await tester.pump(FakeMpv.opening * 2);
+      await jump(tester, const Duration(minutes: 60));
+      expect(askedSinceOpened(), isEmpty);
+      await loads(tester, at: const Duration(minutes: 60));
+      expect(askedSinceOpened(), [file]);
+
+      controls.selectSubtitle('embedded:2');
+      await tester.pump(FakeMpv.opening);
+      await jump(tester, const Duration(minutes: 30));
+      await loads(tester, at: const Duration(minutes: 30));
+      expect(askedSinceOpened(), ['subtitle 2']);
+      await leave(tester);
+    });
+
     testWidgets('by the app too, which does not wait for it', (tester) async {
       late SsSubtitleHost host;
       await show(tester, onHost: (given) => host = given ?? host);

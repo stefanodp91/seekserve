@@ -403,7 +403,9 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
       ),
     );
     final keeps = _reopenKeeps;
-    player.stream.track.listen((t) => keeps.chosen(audio: t.audio, subtitle: t.subtitle));
+    // Not the subtitle: it is kept as it is asked, and the player's answer to
+    // one before would take it away (app #605).
+    player.stream.track.listen((t) => keeps.chosen(audio: t.audio));
     final chosen = _chosen = SsChosenTracks(player, keeps, onWaiting: (file) {
       if (current()) _controls.waitsForSubtitle(file?.id);
     });
