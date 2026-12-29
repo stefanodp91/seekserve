@@ -61,7 +61,7 @@ class SsSubtitleExtra extends SsSubtitleChoice {
 }
 
 /// The choice to put back in a player with [tracks] and the subtitle files
-/// [fileIndexes]; null when its track or file is not there any more, or the
+/// [fileIndexes], a track by its number and language; null when its track or file is not there any more, or the
 /// file is not on the phone yet ([pending], which the menu does not open
 /// either), and the file's default stays.
 SsSubtitleChoice? ssSubtitleToRestore(
@@ -71,11 +71,25 @@ SsSubtitleChoice? ssSubtitleToRestore(
   Set<int> pending = const {},
 }) =>
     switch (choice) {
-      SsSubtitleEmbedded(:final id) => tracks.any((t) => t.id == id) ? choice : null,
+      SsSubtitleEmbedded() => _trackToRestore(choice, tracks),
       SsSubtitleFile(:final fileIndex) =>
         fileIndexes.contains(fileIndex) && !pending.contains(fileIndex) ? choice : null,
       SsSubtitleNone() || SsSubtitleExtra() => choice,
     };
+
+/// The track of [choice] among [tracks]. When its number is of another
+/// language, or of none (app #605), the only one of its language; the number
+/// alone counts while either language is not known.
+SsSubtitleEmbedded? _trackToRestore(SsSubtitleEmbedded choice, List<SsSubtitleTrackInfo> tracks) {
+  final language = choice.language;
+  final numbered = tracks.where((t) => t.id == choice.id).firstOrNull;
+  if (numbered != null && (language == null || numbered.language == null || numbered.language == language)) {
+    return choice;
+  }
+  if (language == null) return null;
+  final spoken = tracks.where((t) => t.language == language).toList();
+  return spoken.length == 1 ? SsSubtitleEmbedded(id: spoken.single.id, language: language) : null;
+}
 
 /// The choice behind a menu id of [ssSubtitleMenuOptions], an embedded one
 /// with the language of its track in [tracks]; null for an id the menu

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:media_kit/media_kit.dart';
 
 /// Whether nobody chose the track with this [id]: the file's own default.
@@ -25,6 +27,10 @@ class SsReopenMemory {
   SubtitleTrack _subtitle = SubtitleTrack.auto();
   bool _play;
 
+  /// How many of the plays and pauses asked the player has not done yet: until
+  /// their turn comes it says what it did before (app #605).
+  int _pending = 0;
+
   AudioTrack get audio => _audio;
   SubtitleTrack get subtitle => _subtitle;
 
@@ -39,19 +45,36 @@ class SsReopenMemory {
   }
 
   /// A pause (or play) asked, by whoever: the person, the app, the system.
-  void askedToPlay(bool play) => _play = play;
+  /// [done] ends when the player did it, or could not.
+  void askedToPlay(bool play, [Future<void>? done]) {
+    _play = play;
+    _waitFor(done);
+  }
 
-  /// Play or pause asked, whichever the player is not doing.
-  void askedToPlayOrPause() => _play = !_play;
+  /// Play or pause asked, whichever the player is not doing: [playing] is what
+  /// it does now, null while the stream opens. [done] as for [askedToPlay].
+  void askedToPlayOrPause({bool? playing, Future<void>? done}) {
+    // It stops by itself at the end of the film.
+    if (_pending == 0 && playing != null) _play = playing;
+    _play = !_play;
+    _waitFor(done);
+  }
+
+  void _waitFor(Future<void>? done) {
+    if (done == null) return;
+    _pending++;
+    unawaited(done.whenComplete(() => _pending--));
+  }
 
   /// The memory of the player that tries this film again: paused only if the
   /// film opened so and nobody played it since.
   SsReopenMemory next() => SsReopenMemory(paused: _openedPaused && !_play);
 
   /// The stream is about to open again. The player [playing] or not counts,
-  /// unless it is already [reopening]: then what was asked meanwhile does.
+  /// unless it is already [reopening], or has not done yet what it was asked:
+  /// then what was asked does.
   void reopens({required bool playing, required bool reopening}) {
-    if (!reopening) _play = playing;
+    if (!reopening && _pending == 0) _play = playing;
   }
 
   /// The chosen audio track; null when nobody chose one, or [film], the tracks

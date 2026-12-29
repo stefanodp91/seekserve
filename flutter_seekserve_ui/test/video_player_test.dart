@@ -44,6 +44,8 @@ void main() {
     String? fontFamily,
     bool startPaused = false,
     void Function(Duration position, Duration duration)? onPosition,
+    void Function(SsSubtitleChoice choice)? onChosen,
+    void Function(int fileIndex)? onFileRequested,
   }) async {
     await tester.pumpWidget(
       Directionality(
@@ -62,6 +64,8 @@ void main() {
               pauseInBackground: true,
               startPaused: startPaused,
               onPosition: onPosition,
+              onSubtitleChosen: onChosen,
+              onFileSelectRequested: onFileRequested,
               onSubtitleHost: onHost,
               streamUrlBuilder: (index) => 'http://127.0.0.1:1/stream/film/$index',
               createVideo: () {
@@ -118,6 +122,16 @@ void main() {
   void goes() {
     stands();
     mpv().properties['core-idle'] = 'no';
+  }
+
+  /// Long enough for a film that stands to open again: the time it stands is
+  /// real, the turns that read the player are not.
+  Future<void> turns(WidgetTester tester) async {
+    const turn = Duration(milliseconds: 20);
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(() => Future<void>.delayed(turn));
+      await tester.pump(turn);
+    }
   }
 
   /// What the player was asked since it opened the stream last.
@@ -458,6 +472,33 @@ void main() {
       await leave(tester);
     });
 
+    // A file can announce some of its tracks after the first ones.
+    testWidgets('a track the film lists late', (tester) async {
+      await chooseTheSecond(tester);
+      await jump(tester, const Duration(minutes: 30));
+      mpv().loads(audio: _audio, subtitles: _subtitles.sublist(0, 1));
+      await tester.pump(FakeMpv.opening);
+      expect(askedSinceOpened(), ['audio 2']);
+      await loads(tester, at: const Duration(minutes: 30));
+      await loads(tester, at: const Duration(minutes: 30));
+
+      expect(askedSinceOpened(), ['audio 2', 'subtitle 2']);
+      await leave(tester);
+    });
+
+    testWidgets('a track listed late, not over what the person chose', (tester) async {
+      await chooseTheSecond(tester);
+      await jump(tester, const Duration(minutes: 30));
+      mpv().loads(audio: _audio, subtitles: _subtitles.sublist(0, 1));
+      await tester.pump(FakeMpv.opening);
+      controls.selectSubtitle('embedded:1');
+      await tester.pump(FakeMpv.opening);
+      await loads(tester, at: const Duration(minutes: 30));
+
+      expect(askedSinceOpened(), ['audio 2', 'subtitle 1']);
+      await leave(tester);
+    });
+
     testWidgets('another film does not take them', (tester) async {
       await chooseTheSecond(tester);
       await jump(tester, const Duration(minutes: 30));
@@ -468,6 +509,179 @@ void main() {
 
       expect(videos, hasLength(2));
       expect((mpv().state.track.audio.id, mpv().state.track.subtitle.id), ('auto', 'auto'));
+      await leave(tester);
+    });
+  });
+
+  // App #605: a file added first would take the number of a track of the film.
+  group('a subtitle of a file, chosen while the film loads,', () {
+    const file = 'subtitle http://127.0.0.1:1/stream/film/3';
+
+    testWidgets('waits for the film to list its tracks, and the app does not', (tester) async {
+      final chosen = <SsSubtitleChoice>[];
+      final requested = <int>[];
+      await show(tester, files: [_subtitleFile], onChosen: chosen.add, onFileRequested: requested.add);
+      controls.selectSubtitle('external:3');
+      await tester.pump(FakeMpv.opening);
+      expect(chosen, [const SsSubtitleFile(fileIndex: 3)]);
+      expect(requested, [3]);
+      expect(askedSinceOpened(), isEmpty);
+      expect(controls.subtitles.value.selectedId, 'external:3', reason: 'the menu says it is taken');
+
+      await loads(tester);
+      expect(askedSinceOpened(), [file]);
+      await leave(tester);
+    });
+
+    testWidgets('waits also when the stream opens again', (tester) async {
+      await show(tester, files: [_subtitleFile]);
+      await loads(tester);
+      await jump(tester, const Duration(minutes: 30));
+      controls.selectSubtitle('external:3');
+      await tester.pump(FakeMpv.opening);
+      expect(askedSinceOpened(), isEmpty);
+
+      await loads(tester, at: const Duration(minutes: 30));
+      expect(askedSinceOpened(), [file]);
+      await leave(tester);
+    });
+
+    testWidgets('gives way to what is chosen after it', (tester) async {
+      await show(tester, files: [_subtitleFile]);
+      controls
+        ..selectSubtitle('external:3')
+        ..selectSubtitle('off');
+      await tester.pump(FakeMpv.opening);
+      expect(controls.subtitles.value.selectedId, 'off');
+      await loads(tester);
+
+      expect(askedSinceOpened(), ['subtitle no']);
+      await leave(tester);
+    });
+
+    testWidgets('by the app too, which does not wait for it', (tester) async {
+      late SsSubtitleHost host;
+      await show(tester, onHost: (given) => host = given ?? host);
+      var shown = false;
+      unawaited(host.showFile('http://127.0.0.1:1/stream/film/3').then((_) => shown = true));
+      await tester.pump(FakeMpv.opening);
+      expect(shown, isTrue);
+      expect(askedSinceOpened(), isEmpty);
+
+      await loads(tester);
+      expect(askedSinceOpened(), [file]);
+      await leave(tester);
+    });
+
+    testWidgets('is asked once through a jump', (tester) async {
+      await show(tester, initialSubtitle: const SsSubtitleFile(fileIndex: 3), files: [_subtitleFile]);
+      await jump(tester, const Duration(minutes: 30));
+      await loads(tester, at: const Duration(minutes: 30));
+
+      expect(askedSinceOpened(), [file]);
+      await leave(tester);
+    });
+
+    testWidgets('is told to the app though it takes long to open', (tester) async {
+      final chosen = <SsSubtitleChoice>[];
+      final opens = Completer<void>();
+      await show(tester, files: [_subtitleFile], onChosen: chosen.add);
+      await loads(tester);
+      mpv().subtitleOpens = opens.future;
+      controls.selectSubtitle('external:3');
+      await tester.pump(FakeMpv.opening);
+      expect(chosen, [const SsSubtitleFile(fileIndex: 3)]);
+      opens.complete();
+      await leave(tester);
+    });
+
+    testWidgets('after the end of the film is asked at once', (tester) async {
+      await show(tester, files: [_subtitleFile]);
+      await loads(tester);
+      mpv().ends();
+      await tester.pump(FakeMpv.opening);
+      controls.selectSubtitle('external:3');
+      await tester.pump(FakeMpv.opening);
+
+      expect(askedSinceOpened(), [file]);
+      await leave(tester);
+    });
+  });
+
+  // App #605: media_kit does one thing at a time, and until its turn comes the
+  // player still says it plays.
+  group('a pause behind a subtitle that takes long to open', () {
+    late Completer<void> opens;
+
+    Future<void> pauseBehindIt(WidgetTester tester) async {
+      opens = Completer<void>();
+      await show(tester, files: [_subtitleFile]);
+      await loads(tester);
+      goes();
+      await turns(tester);
+      mpv().subtitleOpens = opens.future;
+      controls
+        ..selectSubtitle('external:3')
+        ..playOrPause();
+      await tester.pump(FakeMpv.opening);
+      expect(mpv().state.playing, isTrue);
+    }
+
+    Future<void> opensNow(WidgetTester tester) async {
+      mpv().subtitleOpens = null;
+      opens.complete();
+      await tester.pump(FakeMpv.opening * 4);
+    }
+
+    testWidgets('stays through a jump', (tester) async {
+      await pauseBehindIt(tester);
+      await jump(tester, const Duration(minutes: 30));
+      await opensNow(tester);
+
+      expect((opened().last, mpv().state.playing), ('open 30:00 pause', false));
+      await leave(tester);
+    });
+
+    testWidgets('stays when the film stands and opens again', (tester) async {
+      await pauseBehindIt(tester);
+      stands();
+      mpv().properties['demuxer-cache-duration'] = '171.250000';
+      mpv().saysBuffering(true);
+      await turns(tester);
+      await opensNow(tester);
+
+      expect((opened().last, mpv().state.playing), ('open 01:00 pause', false));
+      await leave(tester);
+    });
+
+    testWidgets('and play again is play', (tester) async {
+      await pauseBehindIt(tester);
+      controls.playOrPause();
+      await jump(tester, const Duration(minutes: 30));
+      await opensNow(tester);
+
+      expect((opened().last, mpv().state.playing), ('open 30:00 play', true));
+      await leave(tester);
+    });
+
+    testWidgets('of a film played again after its end', (tester) async {
+      await show(tester, files: [_subtitleFile]);
+      await loads(tester);
+      mpv().ends();
+      await tester.pump(FakeMpv.opening);
+      controls.playOrPause();
+      await tester.pump(FakeMpv.opening);
+      expect(mpv().state.playing, isTrue);
+
+      opens = Completer<void>();
+      mpv().subtitleOpens = opens.future;
+      controls
+        ..selectSubtitle('external:3')
+        ..playOrPause();
+      await jump(tester, const Duration(minutes: 30));
+      await opensNow(tester);
+
+      expect((opened().last, mpv().state.playing), ('open 30:00 pause', false));
       await leave(tester);
     });
   });
@@ -630,14 +844,6 @@ void main() {
   // App #277: the image came, the film went for an instant, then it stood for
   // good with minutes of it in the player's memory.
   group('a film that stands after it went', () {
-    Future<void> turns(WidgetTester tester) async {
-      const turn = Duration(milliseconds: 20);
-      for (var i = 0; i < 10; i++) {
-        await tester.runAsync(() => Future<void>.delayed(turn));
-        await tester.pump(turn);
-      }
-    }
-
     /// It goes, then stands with [ahead] seconds of the film in memory.
     Future<void> goesThenStands(WidgetTester tester, {required String ahead}) async {
       await show(tester);

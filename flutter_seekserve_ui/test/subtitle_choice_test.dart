@@ -23,6 +23,25 @@ void main() {
       expect(ssSubtitleToRestore(const SsSubtitleEmbedded(id: '3'), tracks, files), isNull);
     });
 
+    // App #605: the numbers of the tracks can be others the time after.
+    test('an embedded choice goes by its language when the number is of another', () {
+      SsSubtitleChoice? back(String id, String? language, [List<SsSubtitleTrackInfo> film = tracks]) =>
+          ssSubtitleToRestore(SsSubtitleEmbedded(id: id, language: language), film, files);
+
+      expect(back('1', 'fre'), const SsSubtitleEmbedded(id: '2', language: 'fre'));
+      expect(back('3', 'fre'), const SsSubtitleEmbedded(id: '2', language: 'fre'));
+      expect(back('1', 'ita'), isNull);
+      const twice = [...tracks, SsSubtitleTrackInfo(id: '3', language: 'fre')];
+      expect(back('1', 'fre', twice), isNull, reason: 'either could be the one');
+      expect(back('3', 'fre', twice), const SsSubtitleEmbedded(id: '3', language: 'fre'));
+    });
+
+    test('an embedded choice goes by its number when a language is not known', () {
+      expect(ssSubtitleToRestore(const SsSubtitleEmbedded(id: '1'), tracks, files), const SsSubtitleEmbedded(id: '1'));
+      const choice = SsSubtitleEmbedded(id: '1', language: 'eng');
+      expect(ssSubtitleToRestore(choice, const [SsSubtitleTrackInfo(id: '1')], files), choice);
+    });
+
     test('a file choice selects the file when it is among the files', () {
       expect(ssSubtitleToRestore(const SsSubtitleFile(fileIndex: 7), tracks, files), const SsSubtitleFile(fileIndex: 7));
       expect(ssSubtitleToRestore(const SsSubtitleFile(fileIndex: 5), tracks, files), isNull);

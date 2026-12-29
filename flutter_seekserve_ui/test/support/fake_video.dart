@@ -132,8 +132,13 @@ class FakeMpv extends Fake implements NativePlayer {
         _uses(state.track.copyWith(audio: track));
       });
 
+  /// A subtitle takes this long to open, and all that is asked next waits.
+  Future<void>? subtitleOpens;
+
   @override
-  Future<void> setSubtitleTrack(SubtitleTrack track, {bool synchronized = true}) => _inTurn(() {
+  Future<void> setSubtitleTrack(SubtitleTrack track, {bool synchronized = true}) => _inTurn(() async {
+        final opens = subtitleOpens;
+        if (opens != null) await opens;
         asked.add('subtitle ${track.id}');
         _uses(state.track.copyWith(subtitle: track));
       });

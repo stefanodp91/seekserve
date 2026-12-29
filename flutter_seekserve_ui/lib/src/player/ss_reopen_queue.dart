@@ -16,6 +16,12 @@ class SsReopenQueue {
 
   bool _disposed = false;
 
+  /// Says true until the next jump, or the end of the player.
+  bool Function() get current {
+    final revision = _revision;
+    return () => !_disposed && revision == _revision;
+  }
+
   Future<void> run(
     Duration target,
     Future<void> Function() open,
@@ -23,7 +29,7 @@ class SsReopenQueue {
   ) async {
     if (_disposed) return;
     final revision = ++_revision;
-    bool current() => !_disposed && revision == _revision;
+    final current = this.current;
     // Count further ±10s taps from the requested position immediately.
     var reopen = _timeline.reopen(target);
     final busy = _busy;

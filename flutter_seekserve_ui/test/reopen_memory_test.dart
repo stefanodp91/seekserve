@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_seekserve_ui/flutter_seekserve_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
@@ -67,6 +69,53 @@ void main() {
       expect((memory..askedToPlayOrPause()).play, isFalse);
       expect((memory..reopens(playing: true, reopening: true)).play, isFalse);
       expect((memory..askedToPlay(true)).play, isTrue);
+    });
+
+    // App #605: a slow command before them, and the player still plays.
+    test('is what was asked until the player has done all of it', () async {
+      final first = Completer<void>();
+      final second = Completer<void>();
+      final memory = SsReopenMemory()
+        ..askedToPlayOrPause(playing: true, done: first.future)
+        ..askedToPlayOrPause(playing: true, done: second.future)
+        ..askedToPlay(false, second.future);
+      bool opensAgain({required bool playing}) =>
+          (memory..reopens(playing: playing, reopening: false)).play;
+
+      expect(opensAgain(playing: true), isFalse);
+      first.complete();
+      await pumpEventQueue();
+      expect(opensAgain(playing: true), isFalse);
+      second.complete();
+      await pumpEventQueue();
+      expect(opensAgain(playing: true), isTrue);
+    });
+
+    test('two quick presses are two', () {
+      final never = Completer<void>().future;
+      final memory = SsReopenMemory()
+        ..askedToPlayOrPause(playing: true, done: never)
+        ..askedToPlayOrPause(playing: true, done: never);
+      expect(memory.play, isTrue);
+    });
+
+    test('is what the player does again after a pause it could not do', () async {
+      final memory = SsReopenMemory();
+      final said = <Object>[];
+      runZonedGuarded(
+        () => memory.askedToPlay(false, Future.error(StateError('no pause'))),
+        (error, _) => said.add(error),
+      );
+      expect(memory.play, isFalse);
+      await pumpEventQueue();
+
+      expect((memory..reopens(playing: true, reopening: false)).play, isTrue);
+      expect(said, hasLength(1), reason: 'still told');
+    });
+
+    test('starts from what the player does: it stops by itself at the end', () {
+      expect((SsReopenMemory()..askedToPlayOrPause(playing: false)).play, isTrue);
+      expect((SsReopenMemory()..askedToPlayOrPause(playing: true)).play, isFalse);
     });
   });
 }

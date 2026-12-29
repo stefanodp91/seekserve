@@ -30,6 +30,7 @@ class SsPlayerControlsConfig {
     this.onBuffering,
     this.onSeek,
     this.onPlayPause,
+    this.onAskedToPlayOrPause,
     this.onSubtitleChosen,
   });
 
@@ -61,6 +62,10 @@ class SsPlayerControlsConfig {
   final void Function(bool buffering)? onBuffering;
   final void Function(Duration position)? onSeek;
   final void Function({required bool isPlaying})? onPlayPause;
+
+  /// The player was asked to play or pause, whichever it does not do: the
+  /// future ends once it did, or could not.
+  final void Function(Future<void> done)? onAskedToPlayOrPause;
   final void Function(SsSubtitleChoice choice)? onSubtitleChosen;
 }
 
@@ -90,6 +95,10 @@ class SsPlayerControlsController implements SsPlayerControls {
 
   /// Null until the player says it: then what was asked of it counts.
   SsTracksInUse? _inUse;
+
+  /// The address of the subtitle file chosen that waits for the film's
+  /// tracks ([waitsForSubtitle]).
+  String? _waitingSubtitle;
 
   /// Counts the jumps: only the last one says where the film goes.
   int _jumps = 0;
@@ -218,6 +227,14 @@ class SsPlayerControlsController implements SsPlayerControls {
     _tellMenus();
   }
 
+  /// A subtitle file was chosen, by its [address], that the player is asked for
+  /// only later: the menu ticks it already (app #605). Null once it was.
+  void waitsForSubtitle(String? address) {
+    if (address == _waitingSubtitle) return;
+    _waitingSubtitle = address;
+    _tellMenus();
+  }
+
   /// The player is about to go: what it still says changes nothing.
   void detach() {
     for (final one in _heard) {
@@ -230,6 +247,7 @@ class SsPlayerControlsController implements SsPlayerControls {
     _timeline = null;
     _player = null;
     _inUse = null;
+    _waitingSubtitle = null;
   }
 
   void dispose() {
@@ -263,7 +281,9 @@ class SsPlayerControlsController implements SsPlayerControls {
     final player = _player;
     if (player == null) return;
     final wasPlaying = playing.value;
-    unawaited(player.playOrPause());
+    final done = player.playOrPause();
+    unawaited(done);
+    _config.onAskedToPlayOrPause?.call(done);
     _config.onPlayPause?.call(isPlaying: !wasPlaying);
   }
 
@@ -391,6 +411,8 @@ class SsPlayerControlsController implements SsPlayerControls {
   String? _selectedSubtitle(List<SsSubtitleTrackInfo> embedded) {
     final extra = _config.selectedExtraSubtitleId;
     if (extra != null) return 'extra:$extra';
+    final waiting = _offeredAt(_waitingSubtitle);
+    if (waiting != null) return 'external:$waiting';
     final inUse = _inUse;
     final current = inUse == null ? _player?.state.track.subtitle.id ?? 'no' : inUse.subtitle ?? 'no';
     // Before anybody chooses, only the player knows what it shows.
@@ -401,10 +423,13 @@ class SsPlayerControlsController implements SsPlayerControls {
   }
 
   /// The index of the file behind track [id], among those the app offers.
-  int? _offeredFile(String id) {
-    final file = _inUse?.subtitleFiles[id];
+  int? _offeredFile(String id) => _offeredAt(_inUse?.subtitleFiles[id]);
+
+  /// The index of the file at [address], a path or an address, as above.
+  int? _offeredAt(String? address) {
     final urlOf = _config.subtitleFileUrl;
-    if (file == null || urlOf == null) return null;
+    if (address == null || urlOf == null) return null;
+    final file = ssTrackFile(address);
     return _config.subtitleFiles.where((f) => ssTrackFile(urlOf(f.index)) == file).firstOrNull?.index;
   }
 
