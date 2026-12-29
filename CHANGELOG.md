@@ -36,6 +36,7 @@
   each time the player says it stops, and opens the stream again where it is after `unstickAfter`.
 - Never while it is paused or waits for data, nor with less than `unstickAfter` of the film in memory
   (`demuxer-cache-duration`); and after an opening of its own, not again until the film went that long without a stop.
+- A jump that still waits behind a slow command is where the stream then opens, no longer lost.
 - For an app that uses `SsPlayerUnstick` itself: give the player's `buffering` to the new `loads`, in place of `look`.
 - The case seen on a phone has not been seen again: this closes the hole found in the code.
 
@@ -52,8 +53,10 @@
 
 ### Fixed — A track chosen did not come back in a player that started again by itself (app #591)
 
-- `initialSubtitle` given after the new player is there counts until it has loaded the file, for a track of the film or none
-  as for a file. A choice of the host's own stays its own to show.
+- `initialSubtitle` given after the new player is there counts until it has loaded the file, whatever it is; later only a
+  file does.
+- **For an app:** a choice of its own given so (`SsSubtitleExtra`) is selected too, as if tapped, without
+  `onSubtitleChosen`. One that the app starts by itself in the new player should not be given as well.
 
 ### Fixed — A TV showed the names of the chapters as subtitles (app #645)
 

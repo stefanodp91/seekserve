@@ -127,7 +127,8 @@ and must never take the download away from it.
 
 Each answer is a warning in the log, `GET bytes=0-1023 answered 206` (app #630): the method, the
 `Range` header as it came if it is one, the status; `not answered` when the connection ends
-before. Never the path, the ids, the token or the client's address. Passengers are left out.
+before. The line is written before the answer is sent: it says what the server decided to answer,
+not that the client received it. Never the path, the ids, the token or the client's address. Passengers are left out.
 Each server tells at most `ServerConfig::request_log_per_minute` of them a minute (default 60;
 0 = none), then one line says that the others of that minute are not told.
 

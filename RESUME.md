@@ -22,9 +22,10 @@ changelog says what they change (for the engine app #594, #595, #630, #686); the
   groups were not run there.
 
 The player (`flutter_seekserve_ui` only, no native code), from the same review: `9ff3d03` (app #277), `ebc024b` (app #605) and
-`453164a` (app #591, its point 3). Not published, not pinned, not tried on a phone.
+`453164a` (app #591, its point 3); then, from the review of these, `ff8da32` (app #277), `02f2ad5` (app #605) and `1609ef1`
+(app #591). Not published, not pinned, not tried on a phone.
 
-- Seen passing at `453164a`: 399 tests, `flutter analyze` clean. They drive the whole widget with a player that is not mpv
+- Seen passing at `1609ef1`: 408 tests, `flutter analyze` clean. They drive the whole widget with a player that is not mpv
   (`test/support/fake_video.dart`): that mpv numbers the tracks as they come is known, not tested here.
 - App #277 stays open: the tests show the hole in the code, not the case seen. What stays uncovered: media_kit says nothing of a
   stop right after a pause (`isBufferingStateChangeAllowed`), so the player is not looked at then.
