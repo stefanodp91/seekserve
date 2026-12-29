@@ -28,6 +28,6 @@ SsPlayerUnstick? ssUnstickOf(
   unawaited(video.waitUntilFirstFrameRendered.then((_) => unstick.arm(), onError: (Object _) {}));
   // They end with the player, which closes its streams.
   player.stream.playing.listen(unstick.playing);
-  player.stream.buffering.listen((_) => unstick.look());
+  player.stream.buffering.listen(unstick.loads);
   return unstick;
 }

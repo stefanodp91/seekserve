@@ -4,8 +4,9 @@ import '../utils/clock.dart';
 import 'ss_player_probe.dart';
 
 /// How a video player stands at one moment, for [SsPlayerUnstick]: mpv's
-/// `pause`, `core-idle`, `paused-for-cache`, `seeking`, and whether an image
-/// is on the screen ([ssIsVisibleOutput]).
+/// `pause`, `core-idle`, `paused-for-cache`, `seeking`,
+/// `demuxer-cache-duration`, and whether an image is on the screen
+/// ([ssIsVisibleOutput]).
 class SsPlayerMotion {
   const SsPlayerMotion({
     required this.paused,
@@ -13,6 +14,7 @@ class SsPlayerMotion {
     required this.waitingForData,
     required this.visible,
     this.seeking = false,
+    this.ahead = Duration.zero,
   });
 
   /// Paused by the user or the app.
@@ -31,9 +33,17 @@ class SsPlayerMotion {
   /// nothing anyway.
   final bool seeking;
 
+  /// How much of the film the player holds ahead; zero if it does not say.
+  final Duration ahead;
+
   /// Not waiting for data, and yet not going: the player waits for a seek
   /// that mpv queued behind a read (app BUG-246).
   bool get standsOnASeek => idle && !waitingForData && (!paused || seeking);
+
+  /// Not going with at least [least] of the film in memory, and nobody paused
+  /// it: it is no wait for data, not even one mpv does not say (app #277).
+  bool standsWithFilm(Duration least) =>
+      idle && !waitingForData && !paused && ahead >= least;
 
   /// It plays, with an image on the screen or not.
   bool get goes => !idle;
@@ -73,12 +83,14 @@ Future<SsPlayerMotion?> ssReadPlayerMotion(SsGetPlayerProperty get) async {
     if ([paused, idle, waitingForData, voConfigured].any((v) => v.isEmpty)) {
       return null;
     }
-    final seeking = paused == 'yes' && await _isSeeking(get);
+    final seeking =
+        paused == 'yes' && await _ifSaid(get, 'seeking') == 'yes';
     return SsPlayerMotion(
       paused: paused == 'yes',
       idle: idle == 'yes',
       waitingForData: waitingForData == 'yes',
       seeking: seeking,
+      ahead: _seconds(await _ifSaid(get, 'demuxer-cache-duration')),
       visible: ssIsVisibleOutput(
         voConfigured: voConfigured,
         currentVo: currentVo,
@@ -90,13 +102,22 @@ Future<SsPlayerMotion?> ssReadPlayerMotion(SsGetPlayerProperty get) async {
   }
 }
 
-/// A player that does not say it is not seeking.
-Future<bool> _isSeeking(SsGetPlayerProperty get) async {
+/// The property [name]; empty from a player that does not say it.
+Future<String> _ifSaid(SsGetPlayerProperty get, String name) async {
   try {
-    return await get('seeking') == 'yes';
+    return await get(name);
   } catch (_) {
-    return false;
+    return '';
   }
+}
+
+/// The time mpv says in seconds; zero for anything else.
+Duration _seconds(String value) {
+  final seconds = double.tryParse(value);
+  if (seconds == null || !seconds.isFinite) return Duration.zero;
+  return Duration(
+    microseconds: (seconds * Duration.microsecondsPerSecond).round(),
+  );
 }
 
 /// Starts a periodic timer: [Timer.periodic] outside tests.
@@ -123,6 +144,12 @@ typedef SsStartPeriodicTimer =
 /// of it. Until the video goes, and after [arm] with its image on the screen
 /// ([onGoing]), the player is read, and [onLoading] says that it stands: a
 /// place whose data is missing is still a wait. A paused player is not read.
+///
+/// A film that went can stand again with nothing asked of it (app #277): when
+/// the player says it stops ([loads]) it is read again. That gives the right to
+/// one [onStuck] only while the player is not paused and holds at least [after]
+/// of the film, or a slow source would be opened again at each wait; and after
+/// any [onStuck], only once the film went for [after] without a stop.
 class SsPlayerUnstick {
   SsPlayerUnstick({
     required this.after,
@@ -168,6 +195,19 @@ class SsPlayerUnstick {
   /// The last event gives the right to open the stream again.
   bool _mayReopen = false;
 
+  /// The last event is the player that stopped by itself ([loads]).
+  bool _stopped = false;
+
+  /// A film that stops by itself may open the stream again: not twice without
+  /// going for [after] in between.
+  bool _mayReopenStopped = true;
+
+  /// The film went at least once since the player is there.
+  bool _went = false;
+
+  /// Since when the film goes, as far as it was seen; null while it does not.
+  Duration? _goingSince;
+
   /// Where the last seek goes; null for where the player is.
   Duration? _target;
 
@@ -199,10 +239,25 @@ class SsPlayerUnstick {
 
   /// The player plays, or is paused.
   void playing(bool value) {
+    // What is being read may still say it plays; and a pause is no going.
+    if (!value) _events++;
+    if (!_waits && _went) _goingSince = value ? _elapsed() : null;
     if (!value || !_waits) return;
     // Said at once: the app would take it for a wait that ended.
     if (_stoodPaused) _sayLoading(true);
     _start();
+  }
+
+  /// The player says that it loads, or stops for any other reason, or that it
+  /// no longer does.
+  void loads(bool value) {
+    if (value) {
+      // What is being read is from before: the film may no longer go.
+      _events++;
+      // A wait that is on keeps its place and its right.
+      if (!_waits && _went) _filmStopped();
+    }
+    look();
   }
 
   /// The player says something new of its loading: read now, not at the next
@@ -217,8 +272,20 @@ class SsPlayerUnstick {
     _stop();
   }
 
-  void _begin({required bool mayReopen, Duration? target}) {
+  void _filmStopped() {
+    final since = _goingSince;
+    if (since != null && _elapsed() - since >= after) _mayReopenStopped = true;
+    _begin(mayReopen: _mayReopenStopped, stopped: true);
+  }
+
+  void _begin({
+    required bool mayReopen,
+    Duration? target,
+    bool stopped = false,
+  }) {
     _events++;
+    _stopped = stopped;
+    _goingSince = null;
     _waits = true;
     _mayReopen = mayReopen;
     _target = target;
@@ -261,6 +328,8 @@ class SsPlayerUnstick {
     if (motion.goes && (motion.visible || !_wantsImage)) {
       if (!settled) return;
       _waits = false;
+      _went = true;
+      _goingSince = _elapsed();
       _stop();
       _sayLoading(false);
       if (!motion.visible) return;
@@ -270,8 +339,10 @@ class SsPlayerUnstick {
     }
     _stoodPaused = motion.paused && motion.standsOnASeek;
     _sayLoading(motion.standsOnASeek && !motion.paused);
-    final mayReopen = motion.standsOnASeek && _mayReopen;
-    if (!mayReopen) {
+    final stands = _stopped
+        ? motion.standsWithFilm(after)
+        : motion.standsOnASeek;
+    if (!stands || !_mayReopen) {
       _standingSince = null;
       // Nothing changes until it plays ([playing]).
       if (motion.paused) _stop();
@@ -281,6 +352,7 @@ class SsPlayerUnstick {
     final since = _standingSince ??= now;
     if (now - since < after) return;
     _mayReopen = false;
+    _mayReopenStopped = false;
     _standingSince = null;
     _onStuck(_target);
   }

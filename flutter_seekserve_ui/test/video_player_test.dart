@@ -114,6 +114,12 @@ void main() {
     'current-vo': 'gpu',
   });
 
+  /// mpv goes, with its image on the screen.
+  void goes() {
+    stands();
+    mpv().properties['core-idle'] = 'no';
+  }
+
   /// What the player was asked since it opened the stream last.
   List<String> askedSinceOpened() {
     final asked = mpv().asked;
@@ -617,6 +623,58 @@ void main() {
       await stand(tester);
 
       expect(opened(), hasLength(2));
+      await leave(tester);
+    });
+  });
+
+  // App #277: the image came, the film went for an instant, then it stood for
+  // good with minutes of it in the player's memory.
+  group('a film that stands after it went', () {
+    Future<void> turns(WidgetTester tester) async {
+      const turn = Duration(milliseconds: 20);
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(() => Future<void>.delayed(turn));
+        await tester.pump(turn);
+      }
+    }
+
+    /// It goes, then stands with [ahead] seconds of the film in memory.
+    Future<void> goesThenStands(WidgetTester tester, {required String ahead}) async {
+      await show(tester);
+      await loads(tester);
+      goes();
+      videos.last.firstFrame.complete();
+      await turns(tester);
+      expect(opened(), hasLength(1));
+      stands();
+      mpv().properties['demuxer-cache-duration'] = ahead;
+      mpv().saysBuffering(true);
+    }
+
+    testWidgets('opens again where it is, with the film in memory', (tester) async {
+      await goesThenStands(tester, ahead: '171.250000');
+      await turns(tester);
+
+      expect(opened(), ['open 00:00 play', 'open 01:00 play']);
+      await leave(tester);
+    });
+
+    testWidgets('waits, with nothing in memory', (tester) async {
+      await goesThenStands(tester, ahead: '0.000000');
+      await turns(tester);
+
+      expect(opened(), hasLength(1));
+      await leave(tester);
+    });
+
+    testWidgets('is left alone once the person pauses it', (tester) async {
+      await goesThenStands(tester, ahead: '171.250000');
+      controls.playOrPause();
+      mpv().properties['pause'] = 'yes';
+      await turns(tester);
+
+      expect(opened(), hasLength(1));
+      expect(mpv().state.playing, isFalse);
       await leave(tester);
     });
   });

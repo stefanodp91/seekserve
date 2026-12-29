@@ -487,6 +487,232 @@ void main() {
       slow.close();
     });
 
+    group('a film that went and stands again (app #277)', () {
+      SsPlayerMotion holding(
+        Duration ahead, {
+        bool paused = false,
+        bool seeking = false,
+        bool waitingForData = false,
+      }) => SsPlayerMotion(
+        paused: paused,
+        idle: true,
+        waitingForData: waitingForData,
+        visible: true,
+        seeking: seeking,
+        ahead: ahead,
+      );
+      final withFilm = holding(const Duration(seconds: 171));
+
+      Future<void> go(int reads) => stand(reads, going);
+
+      /// The player says it stopped, and is found so at once.
+      Future<void> stops(SsPlayerMotion seen) async {
+        motion = seen;
+        unstick.loads(true);
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      setUp(() async {
+        unstick.arm();
+        await go(1);
+        expect(timers.last.isActive, isFalse);
+      });
+
+      test('with the film in memory it is opened again once, where it '
+          'is', () async {
+        await stops(withFilm);
+        expect(loading, [true]);
+        await stand(3, withFilm);
+        expect(stuck, 0);
+        await stand(1, withFilm);
+        expect(targets, [null]);
+
+        await stand(8, withFilm);
+        expect(stuck, 1);
+      });
+
+      test('a wait for data is left alone, said by the player or not', () async {
+        for (final wait in [
+          holding(Duration.zero),
+          holding(const Duration(milliseconds: 1999)),
+          holding(const Duration(seconds: 171), waitingForData: true),
+        ]) {
+          await stops(wait);
+          await stand(12, wait);
+          expect(stuck, 0);
+          unstick.loads(false);
+          await go(6);
+        }
+      });
+
+      test('nor is it opened when the data comes and the film goes', () async {
+        await stops(holding(Duration.zero));
+        await stand(12, holding(Duration.zero));
+        await stand(3, withFilm);
+        await go(1);
+
+        expect(stuck, 0);
+        expect(timers.where((t) => t.isActive), isEmpty);
+      });
+
+      test('paused by the person it stays so, on a seek or at the end of the '
+          'film too', () async {
+        for (final seeking in [false, true]) {
+          await stops(withFilm);
+          await stand(3, withFilm);
+          unstick.playing(false);
+          await stand(
+            12,
+            holding(
+              const Duration(seconds: 171),
+              paused: true,
+              seeking: seeking,
+            ),
+          );
+          expect(stuck, 0);
+          expect(timers.where((t) => t.isActive), isEmpty);
+          unstick.playing(true);
+          await go(1);
+        }
+      });
+
+      test('played again it has the whole time to go', () async {
+        await stops(withFilm);
+        await stand(3, withFilm);
+        unstick.playing(false);
+        await stand(1, holding(const Duration(seconds: 171), paused: true));
+        unstick.playing(true);
+        await stand(4, withFilm);
+        expect(stuck, 0);
+
+        await stand(1, withFilm);
+        expect(stuck, 1);
+      });
+
+      test('a film that goes in fits and starts is opened again once', () async {
+        for (var i = 0; i < 5; i++) {
+          await stops(withFilm);
+          await stand(6, withFilm);
+          unstick
+            ..reopened()
+            ..loads(false);
+          await go(2);
+        }
+        expect(stuck, 1);
+      });
+
+      test('a pause is no going', () async {
+        await stops(withFilm);
+        await stand(4, withFilm);
+        expect(stuck, 1);
+        unstick.reopened();
+        await go(2);
+        unstick.playing(false);
+        now += const Duration(minutes: 1);
+        unstick.playing(true);
+        await stops(withFilm);
+        await stand(8, withFilm);
+
+        expect(stuck, 1);
+      });
+
+      test('once it went for the whole time it can be opened again', () async {
+        await stops(withFilm);
+        await stand(4, withFilm);
+        expect(stuck, 1);
+        unstick.reopened();
+        await go(1);
+        now += const Duration(seconds: 2);
+        await stops(withFilm);
+        await stand(4, withFilm);
+
+        expect(stuck, 2);
+      });
+
+      test('the place of a jump on its way stays, and its right', () async {
+        unstick.sought(const Duration(minutes: 6));
+        await stops(standing);
+        await stand(4);
+
+        expect(targets, [const Duration(minutes: 6)]);
+      });
+
+      test('it is not read again only because it no longer loads', () async {
+        unstick.loads(false);
+
+        expect(timers.where((t) => t.isActive), isEmpty);
+      });
+    });
+
+    group('what is being read when the player', () {
+      late List<Completer<SsPlayerMotion?>> answers;
+      late SsPlayerUnstick slow;
+
+      Future<void> answer(SsPlayerMotion seen) async {
+        answers.last.complete(seen);
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      Future<void> readAndAnswer(SsPlayerMotion seen) async {
+        now += const Duration(milliseconds: 500);
+        ticks.last();
+        await answer(seen);
+      }
+
+      setUp(() {
+        answers = [];
+        slow = SsPlayerUnstick(
+          after: const Duration(seconds: 2),
+          read: () {
+            answers.add(Completer());
+            return answers.last.future;
+          },
+          onStuck: (_) => stuck++,
+          onGoing: () => wentOnScreen++,
+          elapsed: () => now,
+          startPeriodicTimer: fakePeriodic,
+        )..arm();
+        addTearDown(slow.close);
+      });
+
+      test('stops does not end the wait, though it says it goes', () async {
+        now += const Duration(milliseconds: 500);
+        ticks.last();
+        slow.loads(true);
+        await answer(going);
+
+        expect(wentOnScreen, 0);
+        expect(timers.last.isActive, isTrue);
+      });
+
+      test('is paused does not open the stream again', () async {
+        const withFilm = SsPlayerMotion(
+          paused: false,
+          idle: true,
+          waitingForData: false,
+          visible: true,
+          ahead: Duration(seconds: 171),
+        );
+        await readAndAnswer(going);
+        slow.loads(true);
+        await answer(withFilm);
+        for (var i = 0; i < 3; i++) {
+          await readAndAnswer(withFilm);
+        }
+        now += const Duration(milliseconds: 500);
+        ticks.last();
+        slow.playing(false);
+        await answer(withFilm);
+
+        expect(stuck, 0);
+      });
+    });
+
+    test('before the film is open its loading starts nothing', () {
+      unstick.loads(true);
+      expect(timers, isEmpty);
+    });
+
     test('closed, it reads no more and is never armed again', () async {
       unstick
         ..arm()
@@ -499,6 +725,7 @@ void main() {
         ..sought(Duration.zero)
         ..reopened()
         ..playing(true)
+        ..loads(true)
         ..look();
       expect(timers, hasLength(1));
       expect(reads, 0);
@@ -539,6 +766,22 @@ void main() {
       expect((await pausedWith('yes'))?.standsOnASeek, isTrue);
       expect((await pausedWith('no'))?.standsOnASeek, isFalse);
       expect((await pausedWith(null))?.standsOnASeek, isFalse);
+    });
+
+    test('how much of the film it holds; nothing when it does not say', () async {
+      Future<Duration?> ahead(String? seconds) async => (await read({
+        'pause': 'no',
+        'core-idle': 'yes',
+        'paused-for-cache': 'no',
+        'vo-configured': 'yes',
+        'current-vo': 'gpu',
+        'demuxer-cache-duration': ?seconds,
+      }))?.ahead;
+
+      expect(await ahead('171.250000'), const Duration(milliseconds: 171250));
+      for (final unknown in [null, '', 'nan', 'inf']) {
+        expect(await ahead(unknown), Duration.zero);
+      }
     });
 
     test('going on the screen', () async {
