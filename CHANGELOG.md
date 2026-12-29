@@ -17,6 +17,12 @@
 - The rows of the deleted files leave the index before the torrent does, no longer after: they could be those of the
   torrent added again.
 
+### Fixed — A deleted file wanted again stopped with a false "No space left on device" (app #713)
+
+- A file deleted while the engine runs, once its torrent was checked again, could not be downloaded or streamed again until
+  the engine started anew: libtorrent copied what its part file had of it into a new, still empty file. Files of at least
+  `mmap_file_size_cutoff` (40 blocks, 640 KiB) alone. `patches/libtorrent/0019` gives the file its length first.
+
 ### Fixed — What the alerts lost to a full queue would have said (app #595)
 
 - They were only counted. A piece the engine was not told of could be saved as there before it was written, and one whose

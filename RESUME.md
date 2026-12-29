@@ -21,6 +21,14 @@ changelog says what they change (for the engine app #594, #595, #630, #686); the
   `WrittenPiecesQuotaTest.TheServersStartAgainWhileFilesEnd` shows the race of app #686 only in `tsan`. The other
   groups were not run there.
 
+App #713, after `2a4ba3d`: `patches/libtorrent/0019`, the length of a file wanted again after it was deleted. Not published,
+not pinned.
+
+- Seen passing, offline groups only: in `debug` 450 unit, 45 disk, 55 C API, 212 integration and 44 pending write; in `slim`
+  446 (one skipped), 45, 55, 207 and 44. The new test failed three times out of three without the patch.
+- Left as they are, both older: that copy out of the part file goes through the mapping also where the settings ask for
+  `pwrite`, and an empty file (0 bytes) deleted while the engine runs is made again only at the next start.
+
 The player (`flutter_seekserve_ui` only, no native code), from the same review: `9ff3d03` (app #277), `ebc024b` (app #605) and
 `453164a` (app #591, its point 3); then, from the review of these, `ff8da32` (app #277), `02f2ad5` (app #605) and `1609ef1`
 (app #591). Not published, not pinned, not tried on a phone.

@@ -1381,6 +1381,47 @@ TEST_F(MultiFileTorrent, AfterARecheckTheDeletedFileComesAgainAfterTheNext) {
         << engine.get_status_json(id);
 }
 
+// App #713: the same with a file libtorrent maps, at least mmap_file_size_cutoff
+// long (40 blocks): the copy out of the part file goes through that mapping.
+// libtorrent took the file for one already at its length, and copied into a new,
+// empty one: a false "No space left on device", until the engine started again.
+TEST_F(MultiFileTorrent, AfterARecheckADeletedFileThatIsMappedComesAgain) {
+    LoopbackSocks5 proxy;
+    ASSERT_NE(proxy.port(), 0);
+    proxy.limit_download(kTrickle);
+    auto seeder = start_seeder();
+    auto config = engine_config(proxy.port());
+    config.session.close_redundant_connections = false;
+    config.session.min_reconnect_time = std::chrono::seconds(1);
+    SeekServeEngine engine(config);
+    CompletedFiles completed(engine);
+
+    const TorrentId id = add(engine, *seeder);
+    const FileIndex e01 = index_of(engine, id, kE01);
+    const FileIndex e02 = index_of(engine, id, kE02);
+    ASSERT_GE(e01, 0);
+    ASSERT_GE(e02, 0);
+    ASSERT_TRUE(engine.select_file(id, e02));
+    proxy.limit_download(0);
+    ASSERT_TRUE(wait_for([&] { return completed.has(e02); })) << engine.get_status_json(id);
+
+    proxy.limit_download(kTrickle);
+    ASSERT_TRUE(engine.select_file(id, e01));
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    fs::remove(dir_ / "engine" / kFolder / kE02);
+    ASSERT_TRUE(engine.recheck_torrent(id));
+    proxy.limit_download(0);
+    // It ends in a piece that E02 has a part of: that part waits in the part
+    // file.
+    ASSERT_TRUE(wait_for([&] { return completed.has(e01); })) << engine.get_status_json(id);
+
+    ASSERT_TRUE(engine.select_file(id, e02));
+    EXPECT_TRUE(wait_for([&] { return downloaded(kE02) == seeded(kE02); }))
+        << engine.get_status_json(id);
+    EXPECT_TRUE(wait_for([&] { return whole(wanted_file(status_of(engine, id), e02)); }))
+        << engine.get_status_json(id);
+}
+
 // libtorrent puts a torrent into error, and pauses it, when it cannot write a
 // file: here a folder takes the file's place. Nothing said so, and the app saw
 // a download with no data (app BUG-202, after the phone test P6-04; app

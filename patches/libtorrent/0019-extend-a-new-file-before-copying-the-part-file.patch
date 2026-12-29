@@ -1,0 +1,47 @@
+seekserve's patch to libtorrent (app #713), applied by the top CMakeLists.txt
+before libtorrent is built, on top of the submodule's commit and of those before.
+
+m_file_created remembers for the whole session that a file has its length. If
+the file is then deleted and the torrent checked again, what comes of it with
+other files goes to the part file; wanting it again (mmap_storage::set_file_priority) opens a new, empty
+file, which is not extended because of m_file_created, and copies the pieces of
+the part file through a mapping longer than the file: SIGBUS, reported as "No
+space left on device", and the torrent went into error until the session started
+again. Only files at least as long as mmap_file_size_cutoff have a mapping.
+
+mmap_storage::write recovers from this since libtorrent's e38a869ad; the copy out
+of the part file did not. The file is brought to the length of its mapping before
+the copy. Failing to do so (a full disk, for one) throws a storage_error, which
+is not a std::exception and was not caught here.
+
+--- a/src/mmap_storage.cpp
++++ b/src/mmap_storage.cpp
+@@ -220,6 +220,13 @@
+ 									return;
+ 								}
+ 
++#if TORRENT_HAVE_MMAP
++								// seekserve: m_file_created outlives a file
++								// deleted since we created it, and the one just
++								// opened in its place may be empty: write()
++								// extends it too, after the fault.
++								f->extend_to_mapping();
++#endif
+ 								auto file_range = f->range().subspan(std::ptrdiff_t(file_offset));
+ 								TORRENT_ASSERT(file_range.size() >= buf.size());
+ 								sig::try_signal([&] {
+@@ -253,6 +260,14 @@
+ 						ec.ec = err.code();
+ 						return;
+ 					}
++#if TORRENT_HAVE_MMAP
++					catch (storage_error const& se)
++					{
++						ec = se;
++						ec.file(i);
++						return;
++					}
++#endif
+ 					catch (std::exception const& e)
+ 					{
+ 						TORRENT_UNUSED(e);
