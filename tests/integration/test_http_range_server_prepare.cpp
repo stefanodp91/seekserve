@@ -159,6 +159,7 @@ TEST_F(HttpRangeServerPrepareTest, AClientThatLeavesWhileItPreparesEndsTheWait) 
     addr.sin_port = htons(port_);
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     ASSERT_EQ(::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)), 0);
+    ::testing::internal::CaptureStdout();
     std::string req = "GET /stream/abc/0?token=t HTTP/1.1\r\nHost: x\r\nRange: bytes=0-\r\n\r\n";
     ::send(fd, req.data(), req.size(), 0);
     std::this_thread::sleep_for(700ms);
@@ -167,7 +168,9 @@ TEST_F(HttpRangeServerPrepareTest, AClientThatLeavesWhileItPreparesEndsTheWait) 
     while (server_->active_connections() > 0 && std::chrono::steady_clock::now() < until) {
         std::this_thread::sleep_for(20ms);
     }
+    const auto log = ::testing::internal::GetCapturedStdout();
     EXPECT_EQ(server_->active_connections(), 0);
+    EXPECT_NE(log.find("GET bytes=0- not answered"), std::string::npos) << log;
 }
 
 }  // namespace

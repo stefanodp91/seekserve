@@ -7,6 +7,7 @@ add_library(seekserve-serve STATIC
     src/engine_dropped_alerts.cpp
     src/files_downloading.cpp
     src/read_numbers.cpp
+    src/request_log.cpp
     src/upload_tap_watch.cpp
 )
 

@@ -138,6 +138,7 @@ static std::string sanitize_url(std::string_view url) {
 HttpRangeServer::HttpRangeServer(net::io_context& ioc, const ServerConfig& config)
     : ioc_(ioc)
     , config_(config)
+    , request_log_(config.request_log_per_minute)
 {
 }
 
@@ -549,23 +550,32 @@ void HttpRangeServer::handle_connection(tcp::socket& socket) {
                   req.method_string(), sanitize_url(req.target()),
                   req.count(http::field::range) ? std::string(req[http::field::range]) : "(none)");
 
+    const auto parsed = parse_target(std::string(req.target()));
+    // With 0, that there is no answer. A passenger is the app's own reader,
+    // which asks again and again: it would leave no room for the others.
+    auto tell_answer = [&](unsigned status) {
+        if (parsed && parsed->passenger) return;
+        request_log_.tell(http::to_string(req.method()), req[http::field::range], status);
+    };
+
     // The connection thread serves one request, then closes the socket.
     // Announce that even if the client asked for keep-alive. Otherwise
     // FFmpeg can reuse a closed socket after reading a trailing MP4 index.
-    auto set_response_headers = [](auto& res) {
+    auto begin_answer = [&](auto& res) {
+        tell_answer(res.result_int());
         res.set(http::field::server, "SeekServe/0.1");
         res.set(http::field::connection, "close");
     };
 
     auto send_small_response = [&](auto&& res) {
-        set_response_headers(res);
+        begin_answer(res);
         res.prepare_payload();
         boost::system::error_code write_ec;
         http::write(stream, res, write_ec);
     };
 
     auto send_head = [&](auto&& res, std::int64_t cl) {
-        set_response_headers(res);
+        begin_answer(res);
         res.content_length(cl);
         boost::system::error_code write_ec;
         http::write(stream, res, write_ec);
@@ -602,7 +612,7 @@ void HttpRangeServer::handle_connection(tcp::socket& socket) {
 
         // Send headers using Beast's empty_body serializer
         http::response<http::empty_body> header{status, req.version()};
-        set_response_headers(header);
+        begin_answer(header);
         header.set(http::field::content_type, ct);
         header.set(http::field::accept_ranges, "bytes");
         if (!cr.empty()) header.set(http::field::content_range, cr);
@@ -733,8 +743,6 @@ void HttpRangeServer::handle_connection(tcp::socket& socket) {
         return;
     }
 
-    // Parse target URL
-    auto parsed = parse_target(std::string(req.target()));
     if (!parsed) {
         send_error(http::status::not_found, "Not found");
         return;
@@ -800,8 +808,12 @@ void HttpRangeServer::handle_connection(tcp::socket& socket) {
                 notify_range(*waiting, parsed->torrent_id, parsed->file_index);
             }
         }
-        if (!running_.load() || peer_closed(socket)) return;
+        if (!running_.load() || peer_closed(socket)) {
+            tell_answer(0);
+            return;
+        }
         if (config_.stall_timeout.count() > 0 && now - *preparing_since >= config_.stall_timeout) {
+            tell_answer(0);
             logger::warn("HttpRangeServer: the stream was not ready for {} s, giving up",
                          config_.stall_timeout.count());
             return;

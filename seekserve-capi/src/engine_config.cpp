@@ -172,6 +172,9 @@ std::optional<SeekServeEngine::Config> engine_config(const char* config_json) {
         if (j.contains("delete_wait_timeout_ms"))
             config.session.delete_wait_timeout =
                 std::chrono::milliseconds(j["delete_wait_timeout_ms"].get<int>());
+        // After every other key too (app #630).
+        if (j.contains("request_log_per_minute"))
+            config.server.request_log_per_minute = j["request_log_per_minute"].get<int>();
         // The last: a wrong value costs no other key.
         if (j.contains("log_to_system") && j["log_to_system"].get<bool>()) {
             // Only when the app asks, in its debug builds: a release keeps the

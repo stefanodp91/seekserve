@@ -29,6 +29,7 @@ add_executable(seekserve-unit-tests
     unit/test_peer_share.cpp
     unit/test_upload_tap.cpp
     unit/test_range_parser.cpp
+    unit/test_request_log.cpp
     unit/test_url_path.cpp
     unit/test_logger.cpp
     unit/test_offline_cache.cpp

@@ -107,6 +107,12 @@ typedef void (*ss_event_callback_t)(const char* event_json, void* user_data);
 //   "urgent_horizon_ms" (int, milliseconds, default 0 = off): at most so
 //     many of the reader's pieces are urgent as the download brings in this
 //     long, at least "urgent_floor_bytes" (int, default 2621440) of them.
+// config_json key for the log of the stream servers (optional; read after
+// every key above; app #630):
+//   "request_log_per_minute" (int, default 60; 0 = none): how many requests
+//     each server tells in a minute, a warning for each with the method, the
+//     range asked and the status of the answer. Never the path nor who asks,
+//     and nothing of a passenger (role=listener).
 // config_json key for the system log (optional; read last; app BUG-266):
 //   "log_to_system" (bool, default false): on Android the engine's warnings
 //     and errors also go to logcat, tag "seekserve", from the first engine

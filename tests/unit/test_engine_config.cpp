@@ -100,13 +100,14 @@ TEST(ProxyConfig, OnlyAnObjectThatSaysEnabledIsTaken) {
 TEST(EngineConfig, TheOtherKeysAreRead) {
     const auto config = engine_config(
         R"({"save_path":"/films","resume_data":true,"read_timeout":7,"max_storage_bytes":5,)"
-        R"("delete_wait_timeout_ms":250})");
+        R"("delete_wait_timeout_ms":250,"request_log_per_minute":9})");
     ASSERT_TRUE(config);
     EXPECT_EQ(config->session.save_path, "/films");
     EXPECT_TRUE(config->session.resume_data);
     EXPECT_EQ(config->server.read_timeout, 7s);
     EXPECT_EQ(config->cache.max_storage_bytes, 5);
     EXPECT_EQ(config->session.delete_wait_timeout, 250ms);
+    EXPECT_EQ(config->server.request_log_per_minute, 9);
 }
 
 }  // namespace

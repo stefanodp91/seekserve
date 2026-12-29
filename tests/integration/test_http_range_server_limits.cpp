@@ -122,6 +122,13 @@ protected:
         return socket;
     }
 
+    // The status line of the answer to a request with no Range.
+    std::string ask(const std::string& method, const std::string& target) {
+        auto socket = connect();
+        net::write(socket, net::buffer(method + " " + target + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"));
+        return read_status(socket);
+    }
+
     // The status line, or "" when the server closed the connection first.
     std::string read_status(tcp::socket& socket) {
         net::streambuf buf;
@@ -158,6 +165,38 @@ protected:
     std::uint16_t port_ = 0;
     std::thread io_thread_;
 };
+
+// What the app reads when a TV does not start (app #630).
+TEST_F(HttpRangeServerLimitsTest, TheLogTellsWhatWasAskedAndNotOfWhom) {
+    ServerConfig config;
+    config.request_log_per_minute = 6;
+    start_server(config);
+    ::testing::internal::CaptureStdout();
+    for (const char* range : {"bytes=0-9", "bytes=99999999999-"}) {
+        auto socket = send_get(range);
+        EXPECT_NE(read_status(socket), "");
+    }
+    ask("HEAD", kTarget);
+    ask("GET", "/stream/abc123/0?token=wrong");
+    ask("GET", kTarget + "&role=listener");  // the app's own reader, which asks often
+    ask("POST", kTarget);
+    ask("GET", "/stream/other/0?token=testtoken");
+    ask("GET", kTarget);
+    const auto log = ::testing::internal::GetCapturedStdout();
+
+    for (const char* line : {"GET bytes=0-9 answered 206", "GET bytes=99999999999- answered 416",
+                             "HEAD without a range answered 200",
+                             "GET without a range answered 403",
+                             "POST without a range answered 405",
+                             "GET without a range answered 404", "no more requests told"}) {
+        EXPECT_NE(log.find(line), std::string::npos) << line << "\n" << log;
+    }
+    EXPECT_EQ(log.find("GET without a range answered 206"), std::string::npos) << log;
+    EXPECT_EQ(log.find("GET without a range answered 200"), std::string::npos) << log;
+    for (const char* secret : {"abc123", "other", "token", "stream/", "127.0.0.1"}) {
+        EXPECT_EQ(log.find(secret), std::string::npos) << secret << "\n" << log;
+    }
+}
 
 TEST_F(HttpRangeServerLimitsTest, AConnectionThatSendsNothingIsClosedAfterTheReadTimeout) {
     ServerConfig config;

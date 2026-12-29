@@ -17,6 +17,7 @@
 #include "seekserve/error.hpp"
 #include "seekserve/config.hpp"
 #include "seekserve/byte_source.hpp"
+#include "seekserve/request_log.hpp"
 #include "seekserve/stream_source.hpp"
 
 namespace seekserve {
@@ -143,6 +144,7 @@ private:
     std::shared_ptr<Connections> connections_ = std::make_shared<Connections>();
 
     std::atomic<std::int64_t> body_bytes_sent_{0};
+    RequestLog request_log_;
 
     std::atomic<std::uint16_t> port_{0};
     std::atomic<bool> running_{false};

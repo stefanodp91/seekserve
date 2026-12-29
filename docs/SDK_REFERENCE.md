@@ -598,6 +598,7 @@ These are accepted by the C JSON parser. Use the exact units shown. The [C++ def
 | `read_timeout` | `30` s | Limit for receiving a complete HTTP request. Zero removes the limit. |
 | `connection_timeout` | `0` s | Write timeout for the newest reader. Zero lets a paused client stay connected. |
 | `stale_reader_timeout` | `0` s | Time allowed after a newer reader takes over. Zero disables expiry. |
+| `request_log_per_minute` | `60` | Requests each stream server logs per minute, one warning each: method, range and response status. Zero disables them. |
 | `startup_focus_timeout` | `30` s | Maximum duration of startup focus for a reader. |
 | `wait_focus_after` | `0` s | After this delay without a new block, retry the piece a reader needs. Zero disables retries of this kind. |
 | `piece_cache_bytes` | `16 MiB` | Cache for pieces read through libtorrent. The cache always retains at least the latest piece. |
