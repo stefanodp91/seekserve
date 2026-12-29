@@ -218,7 +218,7 @@ SeekServeEngine::~SeekServeEngine() {
     }
 
     api_server_.reset();
-    http_server_.reset();
+    set_stream_server(nullptr);
     states_.clear();
     cache_.reset();
     // catalog_ and sessions_ destroyed implicitly in member order
@@ -514,8 +514,8 @@ Result<void> SeekServeEngine::remove_torrent(const TorrentId& id, bool delete_fi
     // Remove + cancel ByteSources from HttpRangeServer FIRST.
     // This prevents new reads and unblocks in-flight ones before we
     // destroy the TorrentState (which owns avail_ and mapper_).
-    if (http_server_) {
-        http_server_->remove_byte_sources_for_torrent(id);
+    if (const auto server = stream_server()) {
+        server->remove_byte_sources_for_torrent(id);
     }
     update_shares(id, -1, nullptr);
 
@@ -803,8 +803,8 @@ Result<void> SeekServeEngine::want_files(const TorrentId& id, FileIndex reader,
             // The reader that was there leaves. Its ByteSource goes from the
             // HttpRangeServer first, which unblocks the reads in flight
             // before the state they use (avail_ and mapper_) is destroyed.
-            if (http_server_) {
-                http_server_->remove_byte_source(id, old_reader);
+            if (const auto server = stream_server()) {
+                server->remove_byte_source(id, old_reader);
             }
             update_shares(id, old_reader, nullptr);
             std::unique_ptr<TorrentState> gone;
@@ -931,8 +931,8 @@ Result<void> SeekServeEngine::want_files(const TorrentId& id, FileIndex reader,
                 std::make_unique<WaitFocusWatch>(config_.scheduler.wait_focus_after);
 
             // Register byte source on HTTP server if running
-            if (http_server_) {
-                http_server_->set_byte_source(state->source, id, reader, file_info.value().path);
+            if (const auto server = stream_server()) {
+                server->set_byte_source(state->source, id, reader, file_info.value().path);
             }
             update_shares(id, reader, state->source, file_info.value().path);
 
@@ -956,13 +956,14 @@ Result<void> SeekServeEngine::want_files(const TorrentId& id, FileIndex reader,
 }
 
 Result<std::string> SeekServeEngine::get_stream_url(const TorrentId& id, FileIndex fi) {
-    if (!http_server_) {
+    const auto server = stream_server();
+    if (!server) {
         return make_error_code(errc::session_not_started);
     }
     if (!sessions_->has_torrent(id)) {
         return make_error_code(errc::torrent_not_found);
     }
-    return http_server_->stream_url(id, fi);
+    return server->stream_url(id, fi);
 }
 
 std::string SeekServeEngine::get_status_json(const TorrentId& id) {
@@ -1068,8 +1069,8 @@ std::string SeekServeEngine::get_status_json(const TorrentId& id) {
             awaited = awaited_piece(*state);
         }
         if (state && state->pieces) put_piece_reads(status_json, state->pieces->stats());
-        if (state && http_server_) {
-            status_json["range_requests"] = http_server_->requests(id, state->selected_file);
+        if (const auto server = stream_server(); state && server) {
+            status_json["range_requests"] = server->requests(id, state->selected_file);
         }
     }
 
@@ -1172,6 +1173,16 @@ std::optional<WaitPieceStats> SeekServeEngine::awaited_piece_stats(
     return stats;
 }
 
+std::shared_ptr<HttpRangeServer> SeekServeEngine::stream_server() const {
+    std::lock_guard lock(http_server_mu_);
+    return http_server_;
+}
+
+void SeekServeEngine::set_stream_server(std::shared_ptr<HttpRangeServer> server) {
+    std::lock_guard lock(http_server_mu_);
+    http_server_.swap(server);  // the old one goes after the lock
+}
+
 Result<std::uint16_t> SeekServeEngine::start_server(std::uint16_t port) {
     std::lock_guard lifecycle(lifecycle_mu_);
     if (server_running_.load()) {
@@ -1179,25 +1190,26 @@ Result<std::uint16_t> SeekServeEngine::start_server(std::uint16_t port) {
     }
 
     // Create servers
-    http_server_ = std::make_shared<HttpRangeServer>(ioc_, config_.server);
-    http_server_->set_auth_token(config_.auth_token);
+    const auto server = std::make_shared<HttpRangeServer>(ioc_, config_.server);
+    server->set_auth_token(config_.auth_token);
 
     // Range requests and reader progress move the scheduler of the torrent
     // and file they are for. The callback used to capture the scheduler of
     // the last select_file of any torrent, so a download selected after the
     // stream took its seeks, and it pointed to a freed scheduler once that
     // selection was replaced or removed (app BUG-83).
-    http_server_->set_range_callback(
+    server->set_range_callback(
         [this](const ByteRange& range, const TorrentId& id, FileIndex fi) {
             on_stream_range(range, id, fi);
         });
-    http_server_->set_listener_need_callback(
+    server->set_listener_need_callback(
         [this](const ByteRange& range, const TorrentId& id, FileIndex fi) {
             on_listener_need(range, id, fi);
         });
+    set_stream_server(server);
 
     api_server_ = std::make_unique<ControlApiServer>(
-        ioc_, *sessions_, catalog_, *http_server_, *cache_, config_.auth_token,
+        ioc_, *sessions_, catalog_, *server, *cache_, config_.auth_token,
         config_.server.read_timeout);
 
     api_server_->set_shutdown_callback([this]() { stop_from_control_api(); });
@@ -1212,19 +1224,19 @@ Result<std::uint16_t> SeekServeEngine::start_server(std::uint16_t port) {
     api_server_->set_commands(std::move(commands));
 
     // Start HTTP range server
-    auto stream_result = http_server_->start(config_.server.stream_port);
+    auto stream_result = server->start(config_.server.stream_port);
     if (!stream_result) {
         api_server_.reset();
-        http_server_.reset();
+        set_stream_server(nullptr);
         return stream_result;
     }
 
     // Start control API server
     auto api_result = api_server_->start(port);
     if (!api_result) {
-        http_server_->stop();
+        server->stop();
         api_server_.reset();
-        http_server_.reset();
+        set_stream_server(nullptr);
         return api_result;
     }
 
@@ -1243,7 +1255,7 @@ Result<std::uint16_t> SeekServeEngine::start_server(std::uint16_t port) {
     io_thread_ = std::thread([this]() { ioc_.run(); });
 
     logger::info("Engine: servers started (stream:{}, api:{})",
-                 http_server_->port(), api_server_->port());
+                 server->port(), api_server_->port());
 
     return api_result.value();
 }
@@ -1578,7 +1590,7 @@ void SeekServeEngine::stop_servers() {
     for (auto& share : shares) stop_and_drain(*share);
 
     if (api_server_) api_server_->stop();
-    if (http_server_) http_server_->stop();
+    if (const auto server = stream_server()) server->stop();
 
     // Cancel all active ByteSources so in-flight reads unblock immediately
     {
@@ -1590,7 +1602,7 @@ void SeekServeEngine::stop_servers() {
 
     // Stream connection threads own sockets of ioc_: let them end before
     // ioc_ can go.
-    if (http_server_) stop_and_drain(*http_server_);
+    if (const auto server = stream_server()) stop_and_drain(*server);
 
     if (work_guard_) {
         work_guard_.reset();
@@ -1602,7 +1614,7 @@ void SeekServeEngine::stop_servers() {
     }
 
     // A connection the io thread was taking when the servers stopped.
-    if (http_server_) stop_and_drain(*http_server_);
+    if (const auto server = stream_server()) stop_and_drain(*server);
     for (auto& share : shares) stop_and_drain(*share);
 
     // What is still queued runs now, with nothing left to do, and not after
@@ -1858,9 +1870,10 @@ std::optional<OfflineCacheManager::Files> SeekServeEngine::files_being_read() {
         if (share.server->has_reader(share_id, 0)) files.insert({share.torrent, share.file});
     }
     lock.unlock();
-    if (!http_server_) return files;
+    const auto server = stream_server();
+    if (!server) return files;
     for (const auto& entry : cache_->list_cached()) {
-        if (http_server_->has_reader(entry.torrent_id, entry.file_index)) {
+        if (server->has_reader(entry.torrent_id, entry.file_index)) {
             files.insert({entry.torrent_id, entry.file_index});
         }
     }

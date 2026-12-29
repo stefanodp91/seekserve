@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -549,6 +550,29 @@ TEST_F(WrittenPiecesQuotaTest, AWholeFilmMakesRoomForTheOneOfAnotherTorrent) {
     ASSERT_TRUE(wait_for([&] { return OfflineCacheManager(cache_).is_offline_ready(id_, 0); }))
         << engine_->get_status_json(id_);
     EXPECT_TRUE(wait_for([&] { return !OfflineCacheManager(cache_).is_offline_ready(first, 0); }, 3s));
+}
+
+// The stream server is another one at each start, and a finished file and the
+// app's own calls look for it meanwhile (app #686). It is for the build
+// `tsan`: elsewhere it can pass with the race.
+TEST_F(WrittenPiecesQuotaTest, TheServersStartAgainWhileFilesEnd) {
+    add_and_choose(/*behind=*/1, kPiece * kFilePieces);
+    std::atomic<bool> over{false};
+    auto asking = std::async(std::launch::async, [&] {
+        while (!over) {
+            (void)engine_->get_stream_url(id_, 0);
+            (void)engine_->get_status_json(id_);
+        }
+    });
+    const bool both = wait_for([&] {
+        engine_->stop_server();
+        EXPECT_TRUE(engine_->start_server(0));
+        return whole() == std::set<FileIndex>{0, 1};
+    });
+    over = true;
+    asking.get();
+    ASSERT_TRUE(both) << engine_->get_status_json(id_);
+    for (int p = 0; p < kFilePieces; ++p) EXPECT_EQ(read(p), right(p)) << p;
 }
 
 // Gone while it was half there, by the quota of an engine before this one.

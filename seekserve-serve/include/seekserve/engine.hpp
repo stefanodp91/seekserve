@@ -307,6 +307,10 @@ private:
     // DEC-670). Called without mu_: it asks libtorrent.
     void tick_wait_focus(const TorrentId& id, lt::torrent_handle& handle, PieceIndex awaited);
     TorrentState* find_state(const TorrentId& id);
+    // Nothing before the first start. http_server_mu_ is not held while the
+    // server is called (app #686).
+    std::shared_ptr<HttpRangeServer> stream_server() const;
+    void set_stream_server(std::shared_ptr<HttpRangeServer> server);
     void fire_event(const std::string& type, const std::string& data);
     // A private torrent (BEP 27) whose saved magnet has marks
     // (tracker_list.hpp) loses in the session the trackers the client added
@@ -411,7 +415,10 @@ private:
     std::unique_ptr<TorrentSessionManager> sessions_;
     MetadataCatalog catalog_;
     std::unique_ptr<OfflineCacheManager> cache_;
+    // Replaced when the servers start, read by the threads of the callers and
+    // of the alerts: only through stream_server().
     std::shared_ptr<HttpRangeServer> http_server_;
+    mutable std::mutex http_server_mu_;
     std::unique_ptr<ControlApiServer> api_server_;
     std::unique_ptr<net::steady_timer> tick_timer_;
 
