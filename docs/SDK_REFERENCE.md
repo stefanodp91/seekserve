@@ -512,7 +512,7 @@ Use the port returned by `ss_start_server` or `client.startServer()`. The range 
 
 | Method | Path | Purpose or result |
 |---|---|---|
-| POST | `/api/torrents` | Add `{"uri":"..."}` with an optional string `save_path`. Returns `201` and `torrent_id`. |
+| POST | `/api/torrents` | Add `{"uri":"..."}` with an optional string `save_path`. Returns `201` and `torrent_id`, or `409` while the files of the same torrent are still being deleted: try again. |
 | GET | `/api/torrents` | `torrents` array with metadata state, progress, rate and peers |
 | GET | `/api/torrents/{id}/files` | `files` array and nullable `selected_file` |
 | POST | `/api/torrents/{id}/files/{index}/select` | Select a file and receive `file_index` |

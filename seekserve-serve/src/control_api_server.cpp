@@ -381,7 +381,10 @@ void ControlApiServer::answer(const Exchange& exchange) {
 
         auto result = commands_.add(*uri, *save_path);
         if (!result) {
-            send_error(http::status::bad_request, result.error().message());
+            // Still being deleted: the same request can be sent again.
+            const bool later = result.error() == make_error_code(errc::files_being_deleted);
+            send_error(later ? http::status::conflict : http::status::bad_request,
+                       result.error().message());
             return;
         }
 

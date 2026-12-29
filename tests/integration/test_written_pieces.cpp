@@ -146,7 +146,9 @@ protected:
 
     void start_engine() {
         engine_ = std::make_unique<SeekServeEngine>(config_);
-        ASSERT_TRUE(engine_->start_server(0));
+        const auto started = engine_->start_server(0);
+        ASSERT_TRUE(started);
+        control_port_ = started.value();
     }
 
     void TearDown() override {
@@ -325,6 +327,7 @@ protected:
     CacheConfig cache_;
     SeekServeEngine::Config config_;
     std::unique_ptr<SeekServeEngine> engine_;
+    int control_port_ = 0;
     TorrentId id_;
 };
 
@@ -766,6 +769,20 @@ TEST_F(WrittenPiecesStuckDeletionTest, OnlyTheFilmStillBeingDeletedIsRefused) {
     ASSERT_TRUE(wait_for([&] { return verified(); })) << engine_->get_status_json(id_);
     EXPECT_TRUE(wait_for([&] { return saved_pieces() == kFilePieces; }, 3s)) << saved_pieces();
     expect_the_film_on_disk();
+}
+
+// Nothing is wrong with the request: it can be sent again as it is.
+TEST_F(WrittenPiecesStuckDeletionTest, TheControlApiSaysTheFilmIsStillBeingDeleted) {
+    HeldWrite deletion(HeldWrite::kDeletion);
+    ASSERT_NO_FATAL_FAILURE(remove_the_film(deletion));
+    const auto add_by_api = [&](const std::string& uri) {
+        return test::http_post_status(control_port_, "/api/torrents", "tok",
+                                      json{{"uri", uri}}.dump());
+    };
+    EXPECT_EQ(add_by_api(magnet_of(*ti_)), 409);
+    EXPECT_EQ(add_by_api("magnet:?nothing"), 400);
+    deletion.let_go();
+    EXPECT_EQ(add_by_api(magnet_of(*ti_)), 201);
 }
 
 // Subtitles come with the video, wanted as much.
