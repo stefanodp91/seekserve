@@ -109,6 +109,15 @@ void main() {
     await tester.pump(const Duration(seconds: 20));
   }
 
+  /// The torrent did not have enough of the file yet: another player.
+  Future<void> triesAgain(WidgetTester tester) async {
+    final before = videos.length;
+    mpv().saysError('Failed to recognize file format.');
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(FakeMpv.opening * 2);
+    expect(videos.length, before + 1);
+  }
+
   /// mpv stands on a seek until the stream opens again.
   void stands() => mpv().properties.addAll(const {
     'pause': 'no',
@@ -716,15 +725,6 @@ void main() {
   });
 
   group('a film opened paused', () {
-    /// The torrent did not have enough of the file yet: another player.
-    Future<void> triesAgain(WidgetTester tester) async {
-      final before = videos.length;
-      mpv().saysError('Failed to recognize file format.');
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pump(FakeMpv.opening * 2);
-      expect(videos.length, before + 1);
-    }
-
     testWidgets('stays so, and plays when it is asked', (tester) async {
       await show(tester, startPaused: true);
       expect(opened(), ['open 00:00 pause']);
@@ -908,6 +908,20 @@ void main() {
       expect(mpv().state.track.subtitle.id, '1');
       await leave(tester);
     });
+  });
+
+  // App #591: the film was open, and the player started again by itself.
+  testWidgets('a track chosen in the player before comes back, given back late', (tester) async {
+    await show(tester);
+    await loads(tester);
+    controls.selectSubtitle('embedded:2');
+    await tester.pump(FakeMpv.opening);
+    await triesAgain(tester);
+    await show(tester, initialSubtitle: const SsSubtitleEmbedded(id: '2', language: 'en'));
+    await loads(tester);
+
+    expect(askedSinceOpened(), ['subtitle 2']);
+    await leave(tester);
   });
 
   testWidgets('the menu ticks the track mpv uses, not only one that was asked', (tester) async {

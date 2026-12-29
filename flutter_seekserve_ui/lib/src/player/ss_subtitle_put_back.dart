@@ -13,13 +13,15 @@ class SsSubtitlePutBack {
   final SsSubtitleChoice? Function(SsSubtitleChoice choice) restorable;
   final void Function(SsSubtitleChoice choice) apply;
 
-  /// What the host wanted as the player opened.
-  final SsSubtitleChoice? _first;
+  /// What the host wanted as the player opened or, of a player that started
+  /// again by itself, before it loaded the file.
+  SsSubtitleChoice? _first;
   bool _loaded = false;
   bool _done = false;
 
   /// The player has loaded the file: its tracks are known.
   void loaded() {
+    if (!_loaded) _first ??= _givenBack();
     _loaded = true;
     _try();
   }
@@ -29,6 +31,14 @@ class SsSubtitlePutBack {
 
   /// The person chose: there is nothing to put back.
   void chosen() => _done = true;
+
+  /// The person's choice in the player before, that the host gave back late
+  /// (app #591): not one of the host's own, which it shows by itself.
+  SsSubtitleChoice? _givenBack() => switch (wanted()) {
+        final SsSubtitleEmbedded track => track,
+        final SsSubtitleNone none => none,
+        _ => null,
+      };
 
   void _try() {
     if (_done || !_loaded) return;

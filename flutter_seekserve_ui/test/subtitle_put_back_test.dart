@@ -56,6 +56,31 @@ void main() {
     expect(applied, [_file]);
   });
 
+  // App #591: a player that starts again by itself is there before the host
+  // gives back what the person chose in the one before.
+  test('a track, or none, that the host gives back before the player has loaded', () {
+    for (final choice in [_track, const SsSubtitleNone()]) {
+      wanted = null;
+      applied = [];
+      final back = putBack();
+      wanted = choice;
+      back
+        ..changed()
+        ..loaded()
+        ..loaded();
+      expect(applied, [choice]);
+    }
+  });
+
+  test('a choice of the host itself is its own to show, before that too', () {
+    final back = putBack();
+    wanted = const SsSubtitleExtra(id: 'translated');
+    back
+      ..changed()
+      ..loaded();
+    expect(applied, isEmpty);
+  });
+
   test('what the person chooses meanwhile stays', () {
     final back = putBack()..loaded();
     back.chosen();
@@ -69,7 +94,9 @@ void main() {
     wanted = const SsSubtitleExtra(id: 'translated');
     back.changed();
     wanted = _track;
-    back.changed();
+    back
+      ..changed()
+      ..loaded();
     expect(applied, isEmpty);
   });
 
