@@ -39,6 +39,8 @@ At revision `5e3e46a`, [the video package](../../external/media_kit/media_kit_vi
 
 The [shared text policy](../../flutter_seekserve_ui/lib/src/player/ss_subtitle_text.dart) owns the reference size, range and step. It bases the size on the shorter display dimension. Use that reference for the sample even when the sheet is narrower than the picture. Apply the multiplier once, then apply the platform text scaler once. Rotation keeps the chosen percentage. A different source resolution on the same display must not resize dialogue.
 
+A cue taller than its room, as a long one can be with the largest letters of the player and of the system together, is drawn whole in the largest letters that fit ([SubtitleFit](../../external/media_kit/media_kit_video/lib/src/subtitle/subtitle_view.dart)), for the film’s subtitles and the host’s. A cue that has room keeps its size, and a larger size never draws it smaller. The sample keeps the size the viewer chose.
+
 The [overlay](../../flutter_seekserve_ui/lib/src/player/ss_player_overlay.dart) chooses one source at a time. While the host supplies a translation, the viewer should never see the corresponding source sentence behind it. The [player view](../../flutter_seekserve_ui/lib/src/player/ss_player_view.dart) disables the video package’s separate text layer. Direct users of the underlying video package and standalone subtitle line keep their own defaults.
 
 ### What the Flutter tests caught

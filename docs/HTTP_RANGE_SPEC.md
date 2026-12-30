@@ -6,16 +6,16 @@
 GET /stream/{torrentId}/{fileIndex}?token={authToken}
 ```
 
-- `torrentId`: 40-character hex string (SHA-1 v1 infohash)
+- `torrentId`: the engine's id of the torrent, 40 hex digits (v1) or 64 (v2); of a share, its random id
 - `fileIndex`: integer file index within the torrent
-- `authToken`: authentication token (required if configured)
+- `authToken`: authentication token (required if configured); it can come as `Authorization: Bearer` too
 
 ## Supported Methods
 
 | Method | Description |
 |--------|-------------|
 | GET    | Retrieve file content (full or partial) |
-| HEAD   | Retrieve headers only (Content-Length, Accept-Ranges) |
+| HEAD   | Retrieve headers only: those of the `200`, or of the `206` with a `Range` |
 
 Other methods return `405 Method Not Allowed`.
 
@@ -39,7 +39,10 @@ Multi-range requests (`bytes=0-100,200-300`) are not supported and return `416`.
 | 206 Partial Content | Valid Range header; returns requested byte range |
 | 403 Forbidden | Invalid or missing auth token |
 | 404 Not Found | Unknown torrent/file or invalid URL path |
+| 405 Method Not Allowed | Neither GET nor HEAD |
 | 416 Range Not Satisfiable | Malformed range, inverted range, or start >= file_size |
+| 500 Internal Server Error | The stream cannot be prepared |
+| 503 Service Unavailable | Passenger reads only: the first byte asked for is not here yet |
 
 ### Response Headers (206)
 
@@ -69,7 +72,7 @@ Content-Length and Content-Range are relative to the **selected file**, not the 
 
 ## Streaming Behavior
 
-- Body is streamed in 64KB chunks directly from disk
+- Body is streamed in chunks of at most 64 KB: from the file for the pieces known to be written there, through libtorrent for the others (`WrittenPieces`, app #582)
 - Headers are sent immediately via Beast; body via raw Asio writes
 - The server handles one request per socket and sends `Connection: close` for GET, HEAD and errors.
 - While waiting for missing pieces, the server checks for a disconnected client after 25, 50, 100, 200 and 400 ms, then every 500 ms. A piece notification wakes it immediately. `stall_timeout` defaults to zero, allowing a connected reader to wait.
@@ -126,7 +129,7 @@ and must never take the download away from it.
 ## Request Log
 
 Each answer is a warning in the log, `GET bytes=0-1023 answered 206` (app #630): the method, the
-`Range` header as it came if it is one, the status; `not answered` when the connection ends
+`Range` header as it came if it is one (at most 64 characters; else `an unreadable range`, or `without a range`), the status; `not answered` when the connection ends
 before. The line is written before the answer is sent: it says what the server decided to answer,
 not that the client received it. Never the path, the ids, the token or the client's address. Passengers are left out.
 Each server tells at most `ServerConfig::request_log_per_minute` of them a minute (default 60;
@@ -154,8 +157,12 @@ peer. Only a regular file inside the save path is taken, once every link and `..
 (`std::filesystem::canonical`); the file is opened by its resolved path, without following a
 last link, and held open, so what is read is the file that was checked.
 
+A shared MP4 leaves out the text track of its chapters, which a TV takes for a subtitle (app #645):
+`Mp4ChapterlessSource` serves the types of its boxes as `free`, with the size and every other byte the same. When a
+part of the index is still to download as the device asks for it, and for a fragmented file, the file goes as it is.
+
 The control API stays on 127.0.0.1.
 
 ## Authentication
 
-Token is validated from `?token=` query parameter using constant-time comparison. Tokens are never logged.
+With a token configured, each request gives it as `Authorization: Bearer <token>`, which comes first, or as `?token=`; it is compared in constant time. With none configured nothing is checked. Tokens are never logged.

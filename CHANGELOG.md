@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 - 2026-12-30
 
 ### Added — What a stream server is asked, in the log (app #630)
 
@@ -98,6 +98,12 @@
 - A cue taller than its room, with the letters of the phone and of the player both at 200%, lost its last lines. It is now
   drawn whole, in the largest letters that fit (`SubtitleFit`), for the film's subtitles and the host's; one that has room
   keeps its size, and a larger size asked for never draws it smaller.
+
+### Added — An app names the tracks inside the video (app #614)
+
+- `SsStrings.trackNameBuilder` gives an audio or subtitle track inside the video its name in the menus and what stands under
+  it (`SsTrackName`), from the title and the language the file gives: only the app knows the languages' names in its own
+  language. Without it nothing changes: the title, the language, or "Track 1".
 
 ### Added — Subtitle size and volume for an app's own controls (app #612)
 

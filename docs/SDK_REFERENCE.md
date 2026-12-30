@@ -127,7 +127,7 @@ cmake --build --preset debug
 ./scripts/test-offline.sh build/debug
 ```
 
-Under `build/<profile>/`, find the CLI in `seekserve-demo/`, the shared library in `seekserve-capi/` and the three GoogleTest binaries in `tests/`. The test runner applies the local-only filters described under [Testing](#testing).
+Under `build/<profile>/`, find the CLI in `seekserve-demo/`, the shared library in `seekserve-capi/` and the four GoogleTest binaries in `tests/`: unit, disk, C API and integration. The test runner applies the local-only filters described under [Testing](#testing).
 
 ### Desktop demo
 
@@ -416,16 +416,19 @@ For managed torrent state, initialize [SsTorrentManager](../flutter_seekserve_ui
 
 | Area | How to integrate |
 |---|---|
-| Playback | [SsVideoPlayer](../flutter_seekserve_ui/lib/src/player/ss_video_player.dart) owns the player and video controller. It accepts a returned stream URL or `file://` URI. Local files skip the HTTP probe. |
+| Playback | [SsVideoPlayer](../flutter_seekserve_ui/lib/src/player/ss_video_player.dart) owns the player and video controller. It accepts a returned stream URL or `file://` URI. Local files skip the HTTP probe. `startPaused` opens the film on its first image until somebody plays it. |
 | Navigation | Supply `title`, `onBack`, `isFullscreen` and `onFullscreenToggle`. The host manages system bars and orientation. Keep the player key stable across layout changes. |
 | Seeking | Tap the rail for a direct seek. Drag the thumb for a preview. Slide your finger up while keeping it on the screen for finer movement. Release commits one seek. Cancellation or rotation abandons the preview. |
 | Resume | Provide `initialPosition`, `onPosition` and `positionInterval`. The last report can arrive during disposal, so persist it without depending on the widget context. |
 | Events | Observe `onSeek`, `onPlayPause`, `onCompleted`, `onBufferingChanged` and `onError`. `pauseInBackground` opts into lifecycle pausing. |
-| Tracks | Supply `torrentFiles`, `streamUrlBuilder`, `onFileSelectRequested` and `pendingSubtitleFiles`. Use `onAudioTracks`, `onSubtitleTracks`, `initialSubtitle` and `onSubtitleChosen` for saved choices. |
+| Volume | `volume` accepts an optional host-owned `ValueNotifier<double>`, from 0 to `SsPlayerControls.maxVolume` (100). It keeps the film's volume from one player to the next. |
+| Own controls | `controlsBuilder` draws the app's controls in place of the player's, from [SsPlayerControls](../flutter_seekserve_ui/lib/src/player/ss_player_controls_api.dart). [Worked example](ADOPTION.md#your-own-controls) |
+| A film that stands | `unstickAfter` opens a local stream again when the player stands on a seek, or stops with that much of the film in memory, for so long. Omit it to never do so. |
+| Tracks | Supply `torrentFiles`, `streamUrlBuilder`, `onFileSelectRequested` and `pendingSubtitleFiles`. `subtitleFileNames` says how the menu calls the subtitle files, by index. Use `onAudioTracks`, `onSubtitleTracks`, `initialSubtitle` and `onSubtitleChosen` for saved choices. `onSubtitleChosen` comes at the tap. |
 | Text size | `SsVideoPlayer.subtitleScale` accepts an optional host-owned `ValueNotifier<double>`. Use `1.0` for 100%. Share it above routes for one viewer, persist in the app when needed and dispose with that profile. [Worked example](ADOPTION.md#subtitle-rendering) |
-| Host subtitles | Supply `extraSubtitles` and `onExtraSubtitleSelected`. [SsSubtitleHost](../flutter_seekserve_ui/lib/src/player/ss_extra_subtitles.dart) supports embedded tracks, external files and text supplied by `showLine`. Clear the last line when changing tracks. [Rendering responsibilities](ADOPTION.md#subtitle-rendering) |
+| Host subtitles | Supply `extraSubtitles` and `onExtraSubtitleSelected`. [SsSubtitleHost](../flutter_seekserve_ui/lib/src/player/ss_extra_subtitles.dart) supports embedded tracks, external files and text supplied by `showLine`. `onSubtitleHost` gives the host of each new player before any tap. Clear the last line when changing tracks. [Rendering responsibilities](ADOPTION.md#subtitle-rendering) |
 | Waiting | Use `host.hold(SsHold(message: ...))` for a subtitle dependency, then `host.hold(null)` to release it while respecting a user pause. `appWait` accepts an independent `ValueListenable<SsHold?>`. |
-| Customization | Use `SsStrings` for localized text, `topBarActions` for host buttons and `showStreamUrl: false` to hide the URL. See [player diagnostics](../flutter_seekserve_ui/lib/src/player/ss_player_diagnostics.dart) for optional instrumentation. |
+| Customization | Use `SsStrings` for localized text, its `trackNameBuilder` to name the tracks inside the video in the app's language, `topBarActions` for host buttons and `showStreamUrl: false` to hide the URL. See [player diagnostics](../flutter_seekserve_ui/lib/src/player/ss_player_diagnostics.dart) for optional instrumentation. |
 
 ### Widget catalog
 
@@ -438,7 +441,7 @@ The [UI entry point](../flutter_seekserve_ui/lib/flutter_seekserve_ui.dart) expo
 | Add or remove | `SsAddTorrentBar`, `SsAddTorrentDialog`, `SsDeleteConfirm` |
 | Browse | `SsTorrentList`, `SsTorrentTile`, `SsTorrentDetail`, `SsFileTree`, `SsFileTile` |
 | Inspect | `SsTransferStats`, `SsStreamModeBadge`, `SsServerStatusPanel` |
-| Watch | `SsVideoPlayer`, `SsSeekControls`, `SsTrackSelector`, `SsSpinner`, `SsHoldOverlay`, `SsPlayerStatusBar` |
+| Watch | `SsVideoPlayer`, `SsSeekControls`, `SsTrackSelector`, `SsSpinner`, `SsLoadingCircle`, `SsHoldOverlay`, `SsHoldButton`, `SsPlayerStatusBar`, `SubtitleText` |
 
 ## C API
 
@@ -475,9 +478,9 @@ The playback function must copy the URL before returning if it will use it async
 | Operation | Entry points and behavior |
 |---|---|
 | Lifecycle | `ss_engine_create`, `ss_start_server`, `ss_stop_server` and `ss_engine_destroy`. Stop all callers before destroying the handle. |
-| Add | `ss_add_torrent` accepts a magnet or file path. `ss_add_torrent_with_file` attaches matching local metadata to a magnet, retaining the magnet’s identity and trackers. A missing or mismatched file leaves the magnet alone. |
+| Add | `ss_add_torrent` accepts a magnet or file path. `ss_add_torrent_with_file` attaches matching local metadata to a magnet, retaining the magnet’s identity and trackers. A missing or mismatched file leaves the magnet alone. Both wait for the files of torrents just removed with theirs, for at most `delete_wait_timeout_ms`, and return `SS_ERR_TIMEOUT` when this same torrent is still being deleted. Keep them off the drawing thread and out of the event callback. |
 | List and remove | `ss_list_torrents` returns an array of IDs. `ss_remove_torrent` accepts an explicit `delete_files` flag. |
-| Pause and restart | `ss_pause_torrent` suspends transfers. `ss_resume_torrent` returns to the queue. `ss_start_torrent` starts outside that queue for playback. |
+| Pause and restart | `ss_pause_torrent` suspends transfers. `ss_resume_torrent` returns to the queue. `ss_start_torrent` starts outside that queue for playback. Both check a torrent in error again, and leave the upload mode of a full disk. |
 | Repair | `ss_recheck_torrent` rechecks local pieces. `ss_force_reannounce` contacts trackers again. `ss_remove_trackers` takes a JSON array of URLs and updates the saved torrent. |
 | Choose files | `ss_list_files` returns `files`. `ss_select_file` starts a new reader. `ss_set_wanted_files` accepts a reader and one background file, using `-1` for an absent role. |
 | Prepare and play | `ss_fetch_ends_ahead` requests the next file’s head and tail when `startup_focus_bytes` is positive. `ss_get_stream_url` returns the selected file URL. |
@@ -491,6 +494,7 @@ Normal streaming and control endpoints listen on loopback. A share creates a sep
 - `ss_open_share` exposes the selected torrent file. It returns `404` on the share URL while the file is no longer the active reader.
 - `ss_open_file_share` accepts an absolute path to a regular file inside `save_path` after resolving links and parent components.
 - `ss_open_share_with_subtitles` and `ss_open_file_share_with_subtitles` accept a subtitle track. Supported MP4 and Matroska inputs are served as Matroska with a default text track. Unsupported inputs retain the original stream.
+- A share of an MP4 leaves out the text track of its chapters, which a TV shows as subtitles. The size and every other byte stay the same.
 - `ss_get_share_activity` returns `bytes_sent`, the bytes of the file that the share's connections took so far. Two equal answers mean that the device read nothing in between: gone, paused, playing what it already has, or waiting for pieces.
 - `ss_get_share_subtitles` returns `pending`, `ready` or `unsupported` with a reason. `ss_close_share` ends the share and its connections. Stopping the servers also closes shares.
 
@@ -591,7 +595,7 @@ These are accepted by the C JSON parser. Use the exact units shown. The [C++ def
 | `resume_data`, `resume_save_interval` | `false`, `0` s | Persist resume state without peer addresses. Zero interval saves only on lifecycle events. |
 | `delete_wait_timeout_ms` | `3000` ms | How long an add waits for libtorrent to delete the files of torrents removed with theirs. The same torrent, still being deleted after that, is refused with `SS_ERR_TIMEOUT`. |
 | `close_redundant_connections` | `true` | Set false to retain seeds when all currently wanted pieces are present. |
-| `min_reconnect_time`, `tracker_answer_timeout` | `60` s, `30` s | Peer reconnect delay and tracker response timeout |
+| `min_reconnect_time`, `tracker_answer_timeout` | `60` s, `30` s | How long a peer that left or failed waits before it is taken back, and tracker response timeout. Peers let go by `ss_pause_torrent` or a check do not wait. |
 | `peer_share_interval` | `0` s | Interval for additional per-peer accounting. Zero disables periodic sampling. |
 | `share_when_finished` | `true` | When false, restrict finished torrent uploads to one byte per second and avoid connections solely for upload. |
 | `tap_reopen_grace_ticks`, `reduced_upload_slots` | `2`, `2` | Ticks before a newly reopened upload can be restricted again, and peer slots in reduced gear |
@@ -601,7 +605,7 @@ These are accepted by the C JSON parser. Use the exact units shown. The [C++ def
 | `request_log_per_minute` | `60` | Requests each stream server logs per minute, one warning each: method, range and response status. Zero disables them. |
 | `startup_focus_timeout` | `30` s | Maximum duration of startup focus for a reader. |
 | `wait_focus_after` | `0` s | After this delay without a new block, retry the piece a reader needs. Zero disables retries of this kind. |
-| `piece_cache_bytes` | `16 MiB` | Cache for pieces read through libtorrent. The cache always retains at least the latest piece. |
+| `piece_cache_bytes` | `16 MiB` | Cache for pieces read through libtorrent. The latest piece always stays, and so do the two pieces in use by two readers, even over the limit. |
 | `listener_need_pieces`, `listener_need_deadline_ms` | `0`, `0` ms | Number and deadline of missing passenger pieces to request. Zero pieces disables the request. |
 | `listener_lead_ms` | `30000` ms | How long a passenger can lead before the player’s first read |
 | `urgent_horizon_ms`, `urgent_floor_bytes` | `0` ms, `2621440` bytes | Optional throughput-based deadline cap and its minimum byte window. Zero milliseconds disables the cap. |
@@ -643,14 +647,15 @@ Use the URL from `getStreamUrl` or `ss_get_stream_url` unchanged. Its path is `/
 
 | Request or condition | Response |
 |---|---|
-| `HEAD` without range | `200` with content type, size and `Accept-Ranges: bytes` |
+| `HEAD` without range | `200` with content type, size and `Accept-Ranges: bytes`. With a valid range, the headers of the `206`. |
 | `GET` without range | `200` and the full file |
 | `Range: bytes=100-199`, `bytes=100-` or `bytes=-100` | `206` with `Content-Range` for a valid single range |
-| Wrong or missing configured token | `403` |
+| Wrong or missing configured token, as `?token=` or `Authorization: Bearer` | `403` |
 | Unknown path or unavailable selection | `404` |
 | Unsupported method | `405` |
 | Malformed, inverted, out-of-bounds start or multipart range | `416` |
 | Passenger’s first requested byte is missing | `503` with no body. Retry later. |
+| The stream cannot be prepared | `500` |
 
 [HttpRangeServer](../seekserve-serve/src/http_range_server.cpp) handles one request per socket. It streams chunks up to 64 KiB, stopping at piece boundaries. For a normal player, missing pieces can leave the response open while the client stays connected. Completion notifications wake the reader. A new request for the same stream owns the playhead. If the default four connection slots are full, the server can reclaim the oldest superseded reader.
 
@@ -658,7 +663,7 @@ Append `&role=listener` to a tokenized URL for a passenger such as a subtitle re
 
 ### Piece scheduling
 
-[ByteSource](../seekserve-core/src/byte_source.cpp) maps the requested file offset and length to a bounded piece span. It can read consecutive pieces already resident at selection time together. For pieces arriving during playback, libtorrent may have the bytes before the file has been flushed. The reader can retrieve these through the [piece reader](../seekserve-core/src/piece_reader.cpp) and its [cache](../seekserve-core/src/piece_cache.cpp).
+[ByteSource](../seekserve-core/src/byte_source.cpp) maps the requested file offset and length to a bounded piece span. libtorrent has a piece as soon as its hash passes, before the file has it. [WrittenPieces](../seekserve-core/include/seekserve/written_pieces.hpp) knows which pieces a flush has said to be written: consecutive ones are read together from the file, the others come through the [piece reader](../seekserve-core/src/piece_reader.cpp) and its [cache](../seekserve-core/src/piece_cache.cpp).
 
 The [scheduler](../seekserve-core/src/streaming_scheduler.cpp) starts with a hot window of five pieces and a lookahead of twenty, subject to a budget of thirty deadlines. A jump greater than the hot window clears old deadlines and temporarily adds ten hot pieces for three seconds within the same budget. These values control scheduling. They do not predict frame latency.
 
@@ -698,7 +703,7 @@ When compiled in, `enable_webtorrent` controls setup of the STUN endpoint `stun.
 
 ### Offline native checks
 
-Use a freshly built host profile. [test-offline.sh](../scripts/test-offline.sh) runs the unit binary, a filtered C API binary and selected local integration suites in a temporary working directory. Unfiltered CTest or the full C API suite can start DHT. Keep the same filters when running a profiler or sanitizer.
+Use a freshly built host profile. [test-offline.sh](../scripts/test-offline.sh) runs the unit binary, the disk binary (`seekserve-disk-tests`, with writes held back in libtorrent's own storage), a filtered C API binary and selected local integration suites in a temporary working directory. Unfiltered CTest or the full C API suite can start DHT. Keep the same filters when running a profiler or sanitizer. `seekserve-pending-write-tests`, the multi-file suite over a disk that writes late, is not part of the default target: build it by name and run it from an empty folder.
 
 ```bash
 ./scripts/test-offline.sh build/slim

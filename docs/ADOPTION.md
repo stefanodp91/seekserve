@@ -1,11 +1,11 @@
-# Adopting SeekServe 0.6.0
+# Adopting SeekServe 0.7.0
 
 **Start with the engine owner.** A Flutter application can own SeekServe through FFI. An Android app can instead keep a native service that already owns it. Both can show the same Flutter controls. A third option is to keep an existing player and consume the local HTTP URL.
 
-[Build a sample](#1-build-the-reference-app) · [Migrate an app](#2-update-your-app) · [Android service](#3-keep-an-android-service) · [Player](#4-display-the-player) · [Startup](#5-make-playback-fast) · [Verify](#6-verify-the-shipped-build) · [iOS](#7-build-for-ios) · [Troubleshooting](#8-troubleshoot-and-roll-back)
+[Coming from 0.6.0](#coming-from-060) · [Build a sample](#1-build-the-reference-app) · [Migrate an app](#2-update-your-app) · [Android service](#3-keep-an-android-service) · [Player](#4-display-the-player) · [Startup](#5-make-playback-fast) · [Verify](#6-verify-the-shipped-build) · [iOS](#7-build-for-ios) · [Troubleshooting](#8-troubleshoot-and-roll-back)
 
 > [!IMPORTANT]
-> Use the official Flutter SDK. No custom Dart SDK or Flutter engine is required. The changes live in C++, the Dart packages and the native playback libraries in this repository. Fetch [v0.6.0](https://github.com/mapo80/seekserve/tree/v0.6.0) from `mapo80/seekserve`. A package version alone cannot select this fork.
+> Use the official Flutter SDK. No custom Dart SDK or Flutter engine is required. The changes live in C++, the Dart packages and the native playback libraries in this repository. The [v0.7.0](https://github.com/stefanodp91/seekserve/tree/v0.7.0) tag is made in `stefanodp91/seekserve`. While `mapo80/seekserve` does not have it, use `https://github.com/stefanodp91/seekserve.git` wherever this guide names the other address. A package version alone cannot select this fork.
 
 | Your app today | Keep | Replace or add |
 |---|---|---|
@@ -31,14 +31,30 @@ flowchart TD
   style H fill:#b4edda,stroke:#1d816c,color:#042820
 ```
 
+## Coming from 0.6.0
+
+Take the engine, the Dart packages and the media packages from the same commit, then check these points. The [changelog](../CHANGELOG.md) has the reasons.
+
+| If your app… | What changes in 0.7.0 |
+|---|---|
+| Adds torrents | `ss_add_torrent` waits for the files of a torrent just removed with its files, for at most `delete_wait_timeout_ms` (3000). Call it away from the thread that draws and outside the event callback. `SS_ERR_TIMEOUT` means that this same torrent is still being deleted: try again. The control API answers `409`. |
+| Creates the engine | `ss_engine_create` returns `NULL` for a configuration that is not a JSON object, for a proxy, token or `enable_webtorrent` key of the wrong type, and for a key that begins with `proxy` without `proxy_enabled`. |
+| Changes the proxy | `ss_set_proxy` wants `"enabled"`. Without it the call is `SS_ERR_INVALID_ARG` and changes nothing. To switch the proxy off send `{"enabled": false}`. |
+| Reads the log | The code of a torrent is `<id>` in every line. Each request to a stream server is a warning with its method, range and status, at most `request_log_per_minute` (60) a minute for each server; `0` turns them off. |
+| Saves the chosen subtitle | `onSubtitleChosen` comes at the tap, also for a file that then does not open. |
+| Gives its own subtitles back with `initialSubtitle` | An `SsSubtitleExtra` is selected as if tapped, also in a player that starts again by itself. Do not start it a second time. |
+| Uses the player's parts one by one | `SsPlayerUnstick` wants the player's `buffering` in `loads`, and `onStuck` gets the point asked. `SsLoadingCircle.buffering` is a `ValueListenable`; `bufferingNow` and `SsPlayerMotion.goesOnScreen` are gone. |
+
+New and off until asked for: `SsVideoPlayer.controlsBuilder` ([your own controls](#your-own-controls)), `startPaused`, `volume`, `subtitleFileNames`, `SsStrings.trackNameBuilder` for the names of the tracks inside the video, and `ss_get_share_activity` for a share whose device may have stopped reading.
+
 ## 1. Build the reference app
 
 Use **Bash** and a clean checkout. The reference app uses the same local package layout as the plugin example. Start in the parent directory where you want the source and build outputs to live.
 
 ```bash
-git clone --branch v0.6.0 --recurse-submodules https://github.com/mapo80/seekserve.git
+git clone --branch v0.7.0 --recurse-submodules https://github.com/mapo80/seekserve.git
 cd seekserve
-test "$(git rev-parse HEAD)" = "$(git rev-list -n 1 v0.6.0)"
+test "$(git rev-parse HEAD)" = "$(git rev-list -n 1 v0.7.0)"
 ```
 
 | Build input | Reference environment |
@@ -75,7 +91,7 @@ flutter build apk --release --target-platform android-arm64
 
 Keep the tool variables in scope for the rest of the session. Set `ANDROID_HOME` to your installed Android SDK and select an installed Java 21 JDK if your environment needs it. On a constrained Mac, set `SEEKSERVE_JOBS=2` to reduce parallel native compilation. A first build downloads and verifies sources. The Gradle media build can take much longer than a cached rebuild. For another setup, see [building on a second Mac](SDK_REFERENCE.md#rebuild-on-another-mac).
 
-The local engine wrapper stages `libseekserve.so` inside the Flutter plugin. Gradle builds `libmpv.so`, which contains FFmpeg, plus `libmediakitandroidhelper.so`. **The 3.31 MB arm64 engine excludes both media libraries.** Android Studio, Flutter and other dependencies contribute additional bytes. The sample uses a local debug signing key even in release mode. Use your own release signing configuration when shipping an app.
+The local engine wrapper stages `libseekserve.so` inside the Flutter plugin. Gradle builds `libmpv.so`, which contains FFmpeg, plus `libmediakitandroidhelper.so`. **The arm64 engine, 3.31 MB in 0.6.0, excludes both media libraries.** Android Studio, Flutter and other dependencies contribute additional bytes. The sample uses a local debug signing key even in release mode. Use your own release signing configuration when shipping an app.
 
 ## 2. Update your app
 
@@ -108,7 +124,7 @@ flutter:
 
 ### A Git revision in CI
 
-Use the [complete Git block and pinning command](benchmarks/consumers.md#git-integration). For a manual install, replace all four `FULL_COMMIT_SHA` placeholders with the full 40-character commit printed by `git -C "$SEEKSERVE" rev-list -n 1 v0.6.0`. Keep the tag for cloning. Pub rejected the tag name as a dependency ref because it resolved the relative media dependency to a commit ID and treated the two refs as different sources. The tag object's own hash also differs from the commit ID.
+Use the [complete Git block and pinning command](benchmarks/consumers.md#git-integration). For a manual install, replace all four `FULL_COMMIT_SHA` placeholders with the full 40-character commit printed by `git -C "$SEEKSERVE" rev-list -n 1 v0.7.0`. Keep the tag for cloning. Pub rejected the tag name as a dependency ref because it resolved the relative media dependency to a commit ID and treated the two refs as different sources. The tag object's own hash also differs from the commit ID.
 
 Run `flutter pub get`, verify the same `resolved-ref` for all five packages and commit the **app's** lockfile. Review any existing dependency on hosted `media_kit` in another plugin. An override can hide a source conflict without making the two playback APIs compatible.
 
@@ -177,7 +193,7 @@ ss_error_t select_for_playback(SeekServeEngine *engine,
 
 | Boundary | Required handling |
 |---|---|
-| Engine and errors | Check creation for null and every C return code against `SS_OK`. Wait for metadata after `SS_ERR_METADATA_PENDING`. Surface invalid indexes and I/O failures. |
+| Engine and errors | Check creation for null and every C return code against `SS_OK`. Wait for metadata after `SS_ERR_METADATA_PENDING`. Add the torrent again after `SS_ERR_TIMEOUT`: its old files are still being deleted. Surface invalid indexes and I/O failures. |
 | IDs and strings | Reserve 65 bytes for the longest hex ID and its terminator. Copy C response strings and release them once with `ss_free_string`. |
 | Events | Register one callback before adding work. It may run on a worker thread. Copy the event into owned memory before dispatching it elsewhere. Release the original native payload. |
 | File switch | `ss_select_file` selects a single fresh reader. If an independent background download must remain active, use `ss_set_wanted_files` with both indexes. Changing only the background file preserves the active reader. |
@@ -287,6 +303,8 @@ Widget player(String url) => SsVideoPlayer(
 ```
 
 [SsPlayerControls](../flutter_seekserve_ui/lib/src/player/ss_player_controls_api.dart) lists what there is to read and to ask. Use `phase` and `error` for a stream that does not answer, `wait` for a hold of the host, and `setBottomInset` to keep the subtitles above a bar. `subtitleScale` sizes the film's subtitles and the host's line here too, by the same steps; without it they keep the size they had. `SubtitleText` with a `percent` draws the preview of a size as the film shows it; `subtitlePercent`, `subtitleStep`, `minSubtitlePercent` and `maxSubtitlePercent` are its steps.
+
+The menus take the names of the tracks inside the video from the file. Give `SsStrings.trackNameBuilder` to name them in the app's language, and `subtitleFileNames` for the subtitle files of the torrent.
 
 `controls.volume` and `controls.setVolume` are the film's volume, from 0 to `SsPlayerControls.maxVolume`. To keep it from one player to the next, pass your own `ValueNotifier<double>` as `SsVideoPlayer.volume`: the host owns and disposes it.
 

@@ -2,7 +2,9 @@
 
 ## Piece Storage
 
-Pieces are stored by libtorrent at the configured `save_path`. File layout follows the torrent's internal structure. A piece that has just arrived is read through libtorrent until it is on disk (`piece_cache_bytes`).
+Pieces are stored by libtorrent at the configured `save_path`. File layout follows the torrent's internal structure. A piece that has just arrived is read through libtorrent until a flush says it is written and its file is in place (`WrittenPieces`, app #582); `piece_cache_bytes` of such pieces are kept in memory.
+
+libtorrent deletes the files of a removed torrent later, on a thread of its own: a torrent added meanwhile waits for it, for at most `delete_wait_timeout_ms` (app #594).
 
 ## File Selection
 
@@ -52,6 +54,8 @@ Methods:
 - `remove_torrent_uri(id)` — `DELETE` on remove
 - `list_torrent_uris()` — `SELECT ... ORDER BY added_at` for restore
 - `update_torrent_uri(id, uri)` — the URI changed in place, the order kept (trackers taken away)
+- `load_torrent_uri(id)` — the URI of one torrent
+- `save_resume_data(id, data)`, `load_resume_data(id)` — the resume data in the torrent's row
 
 `resume_data` is libtorrent's (metadata, pieces, file priorities), written only with the `resume_data` key and without peer addresses.
 
@@ -67,9 +71,9 @@ Methods:
 | Torrent added | `INSERT OR IGNORE` entries for all files in `cache_entries`, in one transaction |
 | Torrent added | `INSERT OR REPLACE` URI in `torrents` |
 | Progress update | `UPDATE progress, last_access` in `cache_entries` (called every 1s tick; written only when the progress changed) |
-| File completed | `UPDATE offline_ready = 1` in `cache_entries` (on `file_completed_alert`) |
+| File completed | `UPDATE offline_ready = 1, progress = 1.0` in `cache_entries` (on `file_completed_alert`) |
 | File accessed | `on_access()` updates `last_access` in `cache_entries`, each time a reader is given the file |
-| Torrent removed | `DELETE` from `torrents`; `cache_entries` remain for offline access, unless its files are deleted too |
+| Torrent removed | `DELETE` from `torrents`; `cache_entries` remain for offline access, unless its files are deleted too (`on_files_deleted`, before the torrent leaves the session) |
 | Engine start | Auto-restore: from the resume data, paused, when they are on; else each URI, running |
 
 ### Quota Enforcement
@@ -97,7 +101,7 @@ A file is offline-ready when:
 - `offline_ready = 1` in cache_entries (a note that the file was once complete: it is not taken back if the file is deleted; the status' `files` says what is there now)
 - All pieces for the file exist on disk
 
-The HTTP Range Server can serve offline-ready files without any active torrent session.
+The engine's own stream needs the torrent in the session. Without it, a whole file inside `save_path` can be served with `ss_open_file_share` (`FileSource`), or opened by the player from the disk.
 
 ## Configuration
 
@@ -109,3 +113,5 @@ struct CacheConfig {
     bool offline_download_enabled = true;
 };
 ```
+
+`ttl` and `offline_download_enabled` are declared and used by nobody: nothing expires with time.

@@ -14,21 +14,23 @@ When a Range request arrives, pieces are categorized into zones:
 
 ```
 [--- hot window ---][--- lookahead ---][--- background ---]
-     100-300ms           2000ms+           priority 1
+     100-300ms           2000ms+       the file's priority
 ```
 
 ### Hot Window
-- **Size**: `hot_window_pieces` (default: 5) pieces around the current playhead
-- **Deadline**: Short (100-300ms), increasing with distance from playhead
+- **Size**: `hot_window_pieces` (default: 5) pieces from the current playhead on
+- **Deadline**: Short, 100 ms for the first and 50 ms more for each after it
 - **Purpose**: Ensure data is available for immediate playback
 
 ### Lookahead
 - **Size**: `lookahead_pieces` (default: 20) pieces beyond the hot window
-- **Deadline**: Longer (2000ms+), linearly increasing
+- **Deadline**: Longer, 2000 ms for the first and 200 ms more for each after it
+- **When**: only while a piece of the hot window is missing, a seek boost is on or earlier deadlines are pending: with none, a new deadline makes libtorrent cancel every request under way
 - **Purpose**: Pre-fetch upcoming data to prevent stalls
 
 ### Background
-- Remaining file pieces at priority 1 (lowest)
+- Remaining file pieces have no deadline and keep their file's priority: 4 for a file alone, 7 for the reader's file with another one behind it, 4 for that one
+- During a startup focus they go to priority 1, and back when it ends
 - Downloaded opportunistically for offline availability
 
 ## Seek Boost
@@ -67,30 +69,27 @@ A piece past the end of the window loses its deadline and gets its file's priori
 
 The scheduler operates in three modes with automatic switching:
 
+The deadlines are set again at each Range request and at each tick, in every mode. What changes is how many pieces have one, always within the budget. No mode holds a response back.
+
 ### Streaming-First (default)
-- Aggressive deadlines on hot + lookahead
-- Frequent reprioritization on every Range request
-- Used when throughput is sufficient
+- The hot window and the lookahead as configured
 
 ### Download-Assist
-- Larger buffers, less frequent reprioritization
-- Triggered when `stall_count > stall_count_threshold` (default: 3)
+- The lookahead is twice as long
 
 ### Download-First
-- Pre-buffer before resuming streaming
-- Triggered when sustained download rate < `min_sustained_rate` (default: 500 KB/s)
-- Returns to streaming-first when `contiguous_bytes > min_contiguous_bytes` (default: 2 MB)
+- The hot window is half as long, never under three pieces, and the lookahead as long as it
 
 ## Mode Switching Criteria
 
-Evaluated every 1 second via `tick()`:
+Evaluated every 1 second via `tick()`. A tick with the playhead's piece missing adds one to `stall_count`; one with it there, or a change of mode, takes it back to zero.
 
 | From | To | Condition |
 |------|----|-----------|
-| streaming-first | download-assist | stall_count > threshold |
-| download-assist | download-first | sustained_rate < min_rate |
-| download-first | streaming-first | contiguous_bytes >= min_buffer AND rate OK |
-| any | streaming-first | buffer health restored |
+| streaming-first | download-assist | `stall_count >= stall_count_threshold` (3) |
+| download-assist | download-first | download rate < `min_sustained_rate` (500 KB/s) and `stall_count >= 2 × stall_count_threshold` |
+| download-assist | streaming-first | contiguous bytes from the playhead >= `min_contiguous_bytes` (2 MB) and `stall_count == 0` |
+| download-first | download-assist | contiguous bytes from the playhead >= `min_contiguous_bytes` |
 
 ## Configuration
 

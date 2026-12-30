@@ -85,13 +85,13 @@ Keep BitTorrent tests on this host local. [scripts/test-offline.sh](../scripts/t
 
 ### 4.1 Scope and contract
 
-| Module on December 26, 2026 | Source files | Headers | Responsibilities |
+| Module on December 30, 2026 | Source files | Headers | Responsibilities |
 |---|---:|---:|---|
-| [seekserve-core](../seekserve-core/src) | 34 | 36 | Sessions, availability, scheduling, reads, media containers and caching |
-| [seekserve-serve](../seekserve-serve/src) | 7 | 7 | Engine, HTTP range requests and control API |
-| [seekserve-capi](../seekserve-capi/src) | 1 | 1 | C interface for FFI and JNI |
+| [seekserve-core](../seekserve-core/src) | 36 | 39 | Sessions, availability, scheduling, reads, media containers and caching |
+| [seekserve-serve](../seekserve-serve/src) | 10 | 11 | Engine, HTTP range requests and control API |
+| [seekserve-capi](../seekserve-capi/src) | 2 | 2 | C interface for FFI and JNI |
 
-This count excludes external code, demos, tests and generated files. The modules’ `CMakeLists.txt` files listed all 42 `.cpp` files. A profile can exclude a listed file. Inspect `compile_commands.json` and the symbols in the artifact to see what the build compiled and retained.
+This count excludes external code, demos, tests and generated files. The modules’ `CMakeLists.txt` files list all 48 `.cpp` files. A profile can exclude a listed file. Inspect `compile_commands.json` and the symbols in the artifact to see what the build compiled and retained.
 
 ```bash
 for module in seekserve-core seekserve-serve seekserve-capi; do
@@ -136,7 +136,7 @@ Record the commit and local diff, test sources, CPU, operating system, concurren
 
 ### R1. Preserve observable behavior
 
-Test both the fast path and the conditions that rule it out. If every requested piece was on disk at selection time, the reader can return the vector it read directly. Even one piece that arrived during streaming may still be in a libtorrent buffer. `ByteSourcePiecesTest.ANewMiddlePieceMustNotBeReadFromTheFile` covers this case.
+Test both the fast path and the conditions that rule it out. If every requested piece is known to be written in the file ([WrittenPieces](../seekserve-core/include/seekserve/written_pieces.hpp)), the reader can return the vector it read directly. A piece whose hash has passed may still be in a libtorrent buffer until a flush says otherwise. `ByteSourcePiecesTest.ANewMiddlePieceMustNotBeReadFromTheFile` covers this case.
 
 ### R2. Reproduce the cost before refactoring
 
@@ -163,7 +163,7 @@ Reuse the result of a single read when it already contains all the bytes. For a 
 
 Prefer values and automatic storage duration for local resources. For shared objects, identify what keeps the data alive during asynchronous work. A callback can retain a session even when the entire object graph is still reachable. Check both ends of a `shared_ptr` relationship and use `weak_ptr` for observers that can handle expiry.
 
-The [piece cache](../seekserve-core/src/piece_cache.cpp) retains at least the most recent piece, even if it exceeds the budget. The [reader](../seekserve-core/include/seekserve/piece_reader.hpp) keeps up to eight idle requests. Each request can retain its response buffer. Count each physical buffer once and include peaks during file changes. Check `PieceCacheTest.APieceBiggerThanTheLimitStillFits` and `TorrentPieceReaderTest.OnlyAFewAnswersNobodyTookAreKept`.
+The [piece cache](../seekserve-core/src/piece_cache.cpp) retains at least the most recent piece, and the two pieces that two readers are in, even if they exceed the budget. The [reader](../seekserve-core/include/seekserve/piece_reader.hpp) keeps up to eight idle requests. Each request can retain its response buffer. Count each physical buffer once and include peaks during file changes. Check `PieceCacheTest.APieceBiggerThanTheLimitStillFits`, `PieceCacheTest.TwoPiecesInUseStayOverTheLimit` and `TorrentPieceReaderTest.OnlyAFewAnswersNobodyTookAreKept`.
 
 ### R7. Make resource lifetimes explicit
 
@@ -294,7 +294,7 @@ The host was an Apple M2 Pro running macOS 26.3 with Apple Clang 17.0.0, CMake 4
 
 **Reproduced behavior.** A resident read of 1,111 bytes at offset 998 in a 2,500-byte file with 1,000-byte pieces took three logical reads and three copies into the output buffer. After truncating the file to 1,004 bytes, the same request took two reads to return the six remaining bytes. The availability check could also scan the entire index. UBSan reproduced a signed overflow with `offset = INT64_MIN`.
 
-**First change.** The resident path groups consecutive pieces that were on disk at selection time and returns the vector from the read directly. The mixed path preserves the source of each span. The availability check validates the offset before subtraction and stops no later than the final piece of the requested range.
+**First change.** The resident path groups consecutive pieces that were on disk at selection time and returns the vector from the read directly. Since 0.7.0 `WrittenPieces` says which pieces those are, in place of the state at selection. The mixed path preserves the source of each span. The availability check validates the offset before subtraction and stops no later than the final piece of the requested range.
 
 | Test in [test_byte_source.cpp](../tests/unit/test_byte_source.cpp) | Observed result |
 |---|---|

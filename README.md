@@ -14,14 +14,14 @@
 
 **Play a selected file while its pieces are still arriving.** SeekServe is a C++17 engine that turns a torrent file into a local, seekable HTTP stream. The player can jump to a different scene without downloading the whole film. Your app controls the queue, the network policy and the lifetime of the engine.
 
-🟠 **[v0.6.0](https://github.com/mapo80/seekserve/tree/v0.6.0)** · [Changes since 0.5.7](CHANGELOG.md) · [Move your app to 0.6.0](docs/ADOPTION.md) · [Verify the APK](docs/ADOPTION.md#6-verify-the-shipped-build)
+🟠 **[v0.7.0](https://github.com/stefanodp91/seekserve/tree/v0.7.0)** · [Changes since 0.6.0](CHANGELOG.md) · [Move your app to 0.7.0](docs/ADOPTION.md#coming-from-060) · [Verify the APK](docs/ADOPTION.md#6-verify-the-shipped-build)
 
 | 🟠 Start | 🟢 Seek | 🔵 Recover | 🟣 Package |
 |:---:|:---:|:---:|:---:|
 | **512–663 ms** | **51 ms** | **141 ms** | **3.31 MB** |
 | First decoded frame, cold | Accurate FFmpeg seek on disk | Missing HTTP range after recovery | Stripped arm64 engine |
 
-The first three figures are **host medians** on synthetic media over loopback. Startup spans three container layouts. Recovery starts when full bandwidth returns. The Android player and its codecs ship separately. [Read the test conditions](#streaming-performance) before comparing these figures with a phone.
+All four figures were measured on 0.6.0 and have not been taken again for 0.7.0. The first three are **host medians** on synthetic media over loopback. Startup spans three container layouts. Recovery starts when full bandwidth returns. The Android player and its codecs ship separately. [Read the test conditions](#streaming-performance) before comparing these figures with a phone.
 
 ## The Flutter player
 
@@ -101,13 +101,15 @@ The theme test checks the actual pixels on the rail, thumb, precision marker, sh
 Use the **same revision** for the Flutter packages and the native build. For an app with its own Android service, start with the [existing service checklist](docs/ADOPTION.md#existing-android-service-and-flutter-app).
 
 ```bash
-git clone --branch v0.6.0 --recurse-submodules https://github.com/mapo80/seekserve.git
+git clone --branch v0.7.0 --recurse-submodules https://github.com/mapo80/seekserve.git
 cd seekserve
 git rev-parse HEAD
 ```
 
+The `v0.7.0` tag is made in [stefanodp91/seekserve](https://github.com/stefanodp91/seekserve). While `mapo80/seekserve` does not have it, use `https://github.com/stefanodp91/seekserve.git` here and in the Git dependencies.
+
 > [!TIP]
-> **Upgrading from 0.5.7?** Keep the official Flutter SDK. Update the engine for each ABI and resolve the local player packages together. A service using JNI can keep ownership of the session. Choose the [Flutter path](docs/ADOPTION.md#2-update-your-app), the [service path](docs/ADOPTION.md#3-keep-an-android-service) or [a player you already own](docs/ADOPTION.md). A native rebuild is required for the streaming improvements.
+> **Upgrading from 0.6.0?** Read [what an app has to change](docs/ADOPTION.md#coming-from-060) first. Keep the official Flutter SDK. Update the engine for each ABI and resolve the local player packages together. A service using JNI can keep ownership of the session. Choose the [Flutter path](docs/ADOPTION.md#2-update-your-app), the [service path](docs/ADOPTION.md#3-keep-an-android-service) or [a player you already own](docs/ADOPTION.md). A native rebuild is required for the fixes of the engine.
 
 <table>
 <tr><th>For a Flutter app</th><th>For a native host or an existing player</th></tr>
@@ -130,7 +132,7 @@ Open the URL printed by the demo in a player. Keep its token private. This path 
 ### Add playback to Flutter
 
 1. Build the [native engine](#build-on-another-mac) or connect to a service that already owns it.
-2. Resolve the SeekServe packages and the [local media fork](external/media_kit/) from the **same checkout or commit**. For a Git consumer, use the [dependency block and automatic pinning command](docs/benchmarks/consumers.md#git-integration). Replace each `FULL_COMMIT_SHA` with the result of `git rev-list -n 1 v0.6.0` in the release checkout. Pub rejected the tag name in `ref` when it resolved a relative dependency to the underlying commit. Keep the same full commit ID for every package.
+2. Resolve the SeekServe packages and the [local media fork](external/media_kit/) from the **same checkout or commit**. For a Git consumer, use the [dependency block and automatic pinning command](docs/benchmarks/consumers.md#git-integration). Replace each `FULL_COMMIT_SHA` with the result of `git rev-list -n 1 v0.7.0` in the release checkout. Pub rejected the tag name in `ref` when it resolved a relative dependency to the underlying commit. Keep the same full commit ID for every package.
 3. After `WidgetsFlutterBinding.ensureInitialized()`, call `MediaKit.ensureInitialized()` once in `main`. Keep a single engine alive while navigating between episodes.
 4. Add the torrent, await metadata, select a video file, then pass the URL from `client.getStreamUrl(id, file.index)` to the widget above. Keep the engine alive while the widget uses the URL.
 
@@ -223,7 +225,7 @@ The native decoder can announce a frame while its output is still detached. The 
 ## Streaming performance
 
 > [!NOTE]
-> The reference is **0.5.7 at `41bb711`** with its original five libtorrent patches. The host playback results cover patches 0006–0012. Android reports identify the exact tested builds. Later patches address shutdown and multi-file correctness. Host timings use the same calibrated loopback proxy on both builds, local metadata, one known seed and an already constructed engine. The tests exclude discovery, Tor, service launch and physical display latency.
+> The reference is **0.5.7 at `41bb711`** with its original five libtorrent patches. The host playback results cover patches 0006–0012. Android reports identify the exact tested builds. Later patches address shutdown, multi-file and disk-error correctness. Every “current” figure below belongs to 0.6.0 or to a build before it. None has been taken again on 0.7.0. Host timings use the same calibrated loopback proxy on both builds, local metadata, one known seed and an already constructed engine. The tests exclude discovery, Tor, service launch and physical display latency.
 
 ### Cold start and prepared playback
 
@@ -310,8 +312,12 @@ The frame test fails on missed refreshes during a drag or a build or raster phas
 | Reserve a tail read for indexed video | With startup focus enabled, an MP4, M4V or MOV can request its final piece early, within the current deadline budget. | `Mp4Index.DecoderCanReadTheTailAfterTheFirstPiece` · [scheduler policy](docs/SCHEDULER_POLICY.md) |
 | Stop late tracker timers after removal | A queued resume could retain a removed torrent for a minute. In five paired reproductions, median session destruction fell from 59,446 to 4.3 ms. This result is specific to the removal race. | [0013](patches/libtorrent/0013-ignore-late-announces-after-removal.patch) · [removal test](tests/unit/test_libtorrent_removal.cpp) |
 | Respect episode priorities | A contiguous request stops when piece priority changes. The next episode cannot consume the active file's priority at a shared boundary. | [0014](patches/libtorrent/0014-preserve-priority-between-contiguous-runs.patch) · [piece picker tests](tests/unit/test_libtorrent_piece_picker.cpp) |
-| Read verified data safely during a file change | A piece can pass its hash check while the write is pending. Read that piece through libtorrent until it is on disk and withhold the offline notification. Six incorrect HTTP 206 responses fell to zero in nine controlled trials. | [0015](patches/libtorrent/0015-notify-completion-after-pending-writes.patch) · [delayed writes](tests/integration/test_multi_file_torrent.cpp) |
+| Read verified data safely during a file change | A piece can pass its hash check while the write is pending. Read that piece through libtorrent until a flush says it is written, and withhold the offline notification. Six incorrect HTTP 206 responses fell to zero in nine controlled trials. | [0015](patches/libtorrent/0015-notify-completion-after-pending-writes.patch) · [written pieces](seekserve-core/include/seekserve/written_pieces.hpp) · [delayed writes](tests/integration/test_multi_file_torrent.cpp) |
 | Save the last file choice on shutdown | A disk callback could queue a newer priority change after the first flush. A requested shutdown snapshot now waits for those priority updates. The previous choice was saved in 10 of 10 trials before the fix and zero of 10 after. | [0016](patches/libtorrent/0016-snapshot-the-final-file-priorities.patch) · [recovery evidence](docs/benchmarks/recovery.md) |
+| Tell writes and flushes in their order | The engine knows that a piece is in its file from the order of two notifications. A flush, or a write that failed, is now told before the jobs that waited for it. | [0017](patches/libtorrent/0017-tell-a-job-before-those-it-held-back.patch) · `WrittenPiecesFailedTest.AFailedWriteIsToldBeforeTheFlushThatWaitedForIt` |
+| Count a lost piece once | A piece lost to a failed write was counted twice once it came again, and its file could be told complete with a piece missing. | [0018](patches/libtorrent/0018-count-a-piece-lost-to-a-failed-write-once.patch) · [disk tests](tests/integration/test_written_pieces.cpp) |
+| Give a new file its length before copying into it | A file deleted while the engine ran and wanted again stopped with a false “No space left on device”. | [0019](patches/libtorrent/0019-extend-a-new-file-before-copying-the-part-file.patch) · `MultiFileTorrent.AfterARecheckADeletedFileThatIsMappedComesAgain` |
+| Take back the peers we let go | After a pause or a check of the files every peer waited for a minute, as if it had left by itself. | [0020](patches/libtorrent/0020-take-back-the-peers-we-let-go.patch) · `MultiFileTorrent.ThePeersComeBackAsSoonAsAPauseEnds` |
 | Wake blocked reads and abandon cancelled work | A notification during a handler stays pending. Data arrival wakes readers directly. Disconnect checks back off from 25 to 500 ms. | [dispatcher](seekserve-core/src/alert_dispatcher.cpp) · [HTTP wait tests](tests/integration/test_http_range_server_wait.cpp) |
 | Correct socket lifetime and byte bounds | The single-request server advertises `Connection: close`. Cross-piece and invalid reads are checked at the source. | [Range contract](docs/HTTP_RANGE_SPEC.md) · [byte-source tests](tests/unit/test_byte_source.cpp) |
 
@@ -322,6 +328,7 @@ The [C++ performance guide](docs/OTTIMIZZAZIONI-CPP.md) explains allocation, con
 - **Launch** · Android prepares a local player while the HEAD request is in flight. Obsolete probes and timers are cancelled. A format retry on loopback starts at 250 ms, then backs off to four seconds. The media opens only after the accepted response.
 - **Next episode** · The Dart client can now [prepare both ends of a second file](docs/ADOPTION.md#prepare-an-episode-from-dart) in the same torrent while the current reader keeps playing. The app can check the target index and outstanding pieces directly.
 - **Seek** · A drag previews locally. Only release requests a seek. During buffering, eight overlapping jumps become two serialized opens and one track restoration. The [controlled HTTP run](docs/benchmarks/streaming-2026-12-26.md#regression-checks-and-limits) took 54.1 ms instead of 214.5 ms for that burst.
+- **Your own controls** · `controlsBuilder` draws the app's controls in place of the player's, from the same [`SsPlayerControls`](docs/ADOPTION.md#your-own-controls) that the player's own use. `startPaused` opens a film on its first image, `volume` keeps the film's volume from one player to the next.
 - **Render** · The picture owns its dimension listeners. A resolution change leaves the controls mounted. Replacing a controller detaches the old streams. Empty subtitle cues create no text widget. SeekServe owns the fullscreen route and the only transport UI.
 - **Manage resources** · The Dart callback frees each native allocation, even for malformed events or events already queued at shutdown. The worker-thread fixture went from **1/43 to 43/43 buffers freed**. A v2 torrent ID also keeps all 64 characters. See the [FFI checks](docs/SDK_REFERENCE.md#flutter-and-ffi-checks).
 - **Keep the host responsive** · A closed or empty example session stops polling. The examples share `SsVideoPlayer`, wait for the user's file choice and no longer create their own decoder and transport.
@@ -351,7 +358,7 @@ The [native media_kit fork](external/media_kit/README.md) is in this repository.
 | **Media libraries only** | **12,756,376** | **9,789,352** | **23.26%** |
 | **Engine and both media libraries** | **16,118,496** | **13,099,624** | **3,018,872 bytes** |
 
-These are uncompressed library sizes. Flutter, Dart AOT, assets, signatures and APK alignment add to the final download and install sizes.
+These are uncompressed library sizes. “Current” is the 0.6.0 build. The engine of 0.7.0 has more code: read its size from `scripts/check-android-lib.sh` on your own build. Flutter, Dart AOT, assets, signatures and APK alignment add to the final download and install sizes.
 
 ```mermaid
 flowchart LR

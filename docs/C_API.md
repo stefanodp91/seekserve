@@ -31,7 +31,8 @@ void ss_engine_destroy(SeekServeEngine* engine);
 }
 ```
 
-All fields are optional. Unknown fields are ignored.
+All fields are optional. Unknown fields are ignored. `control_port` is read but not used: the control server takes the
+port given to `ss_start_server`. An empty `auth_token`, the default, means that no request is checked.
 
 `ss_engine_create` returns `NULL` when the text is not a JSON object, or when `proxy_enabled`,
 `proxy_hostname`, `proxy_port`, `auth_token` or `enable_webtorrent` has the wrong type, or when a key
@@ -42,7 +43,8 @@ do those read after it, and costs none of these five.
 The stream servers take three more keys, in seconds (app BUG-88): `read_timeout` (default
 30) for the whole request to arrive, to the control API too; `connection_timeout` (default 0 = no limit) for a write
 to the newest reader of a stream; `stale_reader_timeout` (default 0 = no limit) for a reader
-that a newer request of its stream left behind. See `HTTP_RANGE_SPEC.md`.
+that a newer request of its stream left behind. `request_log_per_minute` (default 60; 0 = none;
+app #630): how many requests each stream server tells in the log in a minute, one warning each. See `HTTP_RANGE_SPEC.md`.
 
 The start of a stream with priority takes two more (app BUG-228): `startup_focus_bytes`
 (default 0 = off) and `startup_focus_timeout` (seconds, default 30). When a reader starts or
@@ -104,7 +106,8 @@ needed: the default locations do not exist there, and OpenSSL ignores
 
 ```c
 // Add torrent from .torrent file path or magnet URI
-// out_torrent_id: buffer for hex torrent ID (40 chars + null)
+// out_torrent_id: buffer for the hex torrent ID: 65 bytes, as a v2 one has 64
+// digits and the null. A shorter buffer gets the ID cut, with SS_OK.
 // Waits up to delete_wait_timeout_ms for the files of the torrents removed
 // with delete_files to be gone. SS_ERR_TIMEOUT when this same torrent is still
 // being deleted: try again. Never from inside the event callback.
@@ -115,7 +118,8 @@ ss_error_t ss_add_torrent(SeekServeEngine* engine, const char* uri,
 ss_error_t ss_remove_torrent(SeekServeEngine* engine, const char* torrent_id,
                               bool delete_files);
 
-// Pause / Resume torrent download and upload
+// Pause / Resume torrent download and upload. A torrent in error is checked
+// again when it is resumed or started, and leaves the upload mode of a full disk.
 ss_error_t ss_pause_torrent(SeekServeEngine* engine, const char* torrent_id);
 ss_error_t ss_resume_torrent(SeekServeEngine* engine, const char* torrent_id);
 
@@ -194,7 +198,20 @@ ss_error_t ss_get_status(SeekServeEngine* engine, const char* torrent_id,
                           char** out_json);
 ```
 
-Status JSON includes: `torrent_id`, `name`, `progress`, `download_rate`, `upload_rate`, `num_peers`, `num_seeds`, `state`, `has_metadata`, `selected_file`, `offline_ready`, `files`, `stream_mode`, `playhead_piece`, `active_deadlines`.
+The keys of the status, each there only when it has something to say:
+
+| Keys | What they are |
+|---|---|
+| `torrent_id`, `name`, `state`, `paused`, `has_metadata`, `progress`, `piece_length` | The torrent. For one the engine does not have, `torrent_id` and `error` alone, with `SS_OK` |
+| `torrent_error` | `{"message", "file"}`: the error libtorrent stopped the torrent for |
+| `download_rate`, `upload_rate`, `num_peers`, `num_seeds` | Bytes per second and connected peers |
+| `total_download`, `total_upload`, `total_redundant`, `all_time_download`, `all_time_upload` | Bytes of this session, those that came twice, and of every session |
+| `upload_tap_closed`, `upload_gear`, `peer_share` | How much the engine shares, and with `peer_share_interval` who gave and got how much |
+| `selected_file`, `offline_ready`, `files` | See below |
+| `stream_mode`, `playhead_piece`, `active_deadlines`, `startup_focus`, `wait_kicks`, `listener_needs` | The scheduler, with a reader |
+| `piece_reads`, `piece_cache_hits`, `range_requests`, and the counters of the reads and of the piece waited for (`piece_…`, `disk_reads`, `read_timeouts`, `readers_waiting_…`, `wait_piece…`) | The stream, for diagnosis |
+| `ends_ahead_file`, `ends_ahead_left`, `ends_ahead_urgent` | The file asked ahead with `ss_fetch_ends_ahead` and how many of its pieces are missing |
+| `alerts_dropped` | The alerts of libtorrent lost to a full queue; the engine asks again what they would have said |
 
 `files` is there once the metadata is known: one entry for each file the torrent downloads (every file until one is selected, then the wanted files and the subtitle files), `{"index", "size", "downloaded", "complete"}`, with `"role"` on the files the engine was asked for: `"reader"` for the one a player reads, which has the stream and the deadlines, and `"background"` for the one that downloads behind it. `ss_select_file` asks for a reader alone, `ss_set_wanted_files` for the two together, and then the reader's file comes first. `selected_file` is the reader's file, or the background one when no player reads; `stream_mode`, `playhead_piece` and `active_deadlines` are there only with a reader. `downloaded` is the bytes of that file that are there, the blocks of unfinished pieces included; `complete` is true when every piece the file has a byte in is checked, which is when `file_completed` fires, and goes back to false if the pieces are lost (a file deleted behind the engine, seen at the next check). A file not whole also has `"holders"`: how many connected peers have every piece it still misses, choking peers included; 0 is nobody who could send the rest now (app BUG-784). With it, `"span_downloaded"` and `"span_size"`: the bytes of the pieces the file has a byte in, there and in all (whole pieces, and the finished blocks of those on their way). `ends_ahead_urgent` says whether the file asked ahead with `ss_fetch_ends_ahead` is a subtitle file, whose missing pieces then have a deadline (app DEC-811). `progress` counts the wanted pieces of the whole torrent, which with two wanted files is neither file's own number, and `offline_ready` is a stored note that the selected file completed once: for one file, read its entry in `files`.
 
@@ -287,6 +304,9 @@ without NUL; at most 20000 cues of 2048 bytes each and 4 MiB in all. Anything el
 `SS_ERR_INVALID_ARG`, before anything opens. The state is `pending` while the head and the index of
 the file are not on the device; asked then, it tries the file at once, without waiting.
 
+An MP4 shared as it is leaves out the text track of its chapters, which a TV shows as subtitles (app #645); see
+`HTTP_RANGE_SPEC.md`.
+
 `ss_get_share_activity` tells whether the device still reads (app #587), for a share opened in any of
 the four ways: a device without power keeps its connection, so a connection says little. `bytes_sent`
 grows at each write to any of the share's connections and never goes down while the share is open;
@@ -328,7 +348,7 @@ No call lets a C++ exception out of the library: a caller across the C boundary 
 | `SS_ERR_INVALID_ARG` | -1 | Null pointer or invalid argument |
 | `SS_ERR_NOT_FOUND` | -2 | Torrent or file not found |
 | `SS_ERR_METADATA_PENDING` | -3 | Metadata not yet received |
-| `SS_ERR_TIMEOUT` | -4 | Operation timed out |
+| `SS_ERR_TIMEOUT` | -4 | Operation timed out; from an add, this same torrent is still being deleted |
 | `SS_ERR_IO` | -5 | I/O error |
 | `SS_ERR_ALREADY_RUNNING` | -6 | Server already running |
 | `SS_ERR_CANCELLED` | -7 | Operation cancelled |
@@ -339,4 +359,4 @@ All functions accepting `SeekServeEngine*` return `SS_ERR_INVALID_ARG` when pass
 
 ## Thread Safety
 
-The C API is thread-safe. All functions can be called from any thread. Event callbacks are invoked from internal threads — callers should not block in callbacks.
+The C API is thread-safe. All functions can be called from any thread; `ss_add_torrent` and `ss_add_torrent_with_file` can wait (`delete_wait_timeout_ms`), so not from the thread that draws nor from the event callback. Event callbacks are invoked from internal threads — callers should not block in callbacks.

@@ -2,7 +2,7 @@
 
 Design for the moment a viewer wants to replay one line. The picture stays in place. The thumb finds one control. The player shows where the action will land and gets out of the way.
 
-Use these rules for changes to [SsVideoPlayer](../../flutter_seekserve_ui/lib/src/player/ss_video_player.dart) in both apps. The source links identify the implementation. The review criteria below also cover cases that still need manual verification. The [browser prototype](README.md#what-remains-experimental) explores additional ideas. Its artwork and controls have no runtime role.
+Use these rules for changes to [SsVideoPlayer](../../flutter_seekserve_ui/lib/src/player/ss_video_player.dart) in both apps. An app that draws its own controls with `controlsBuilder` follows its own design, over the same [SsPlayerControls](../../flutter_seekserve_ui/lib/src/player/ss_player_controls_api.dart). The source links identify the implementation. The review criteria below also cover cases that still need manual verification. The [browser prototype](README.md#what-remains-experimental) explores additional ideas. Its artwork and controls have no runtime role.
 
 [Portrait](../player/portrait.png) · [Landscape](../player/landscape.png) · [Fine seeking](../player/fine-seek.png) · [Tracks](../player/tracks.png) · [Subtitle size](../player/subtitle-size.png) · [Buffering](../player/buffering.png) · [Custom accent](../player/custom.png)
 

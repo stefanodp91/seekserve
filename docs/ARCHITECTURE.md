@@ -17,10 +17,12 @@ SeekServeEngine (facade)
 ├── StartupFocus, WaitFocus   → the first bytes of a stream first; a piece waited for too long, alone
 ├── ListenerNeed              → pieces for a passenger the film waits for
 ├── ByteSource                → read(offset, len) with piece-wait blocking
+│   ├── WrittenPieces         → which pieces are in the file: written, and the file in its place
 │   └── PieceReader, PieceCache → a piece just arrived read through libtorrent, before it is on disk
 ├── OfflineCacheManager       → SQLite index (cache_entries + torrents), LRU quota, torrent URIs and resume data
 ├── PeerShareBook, UploadTap  → who gave and got how much; how much the engine shares
 ├── HttpRangeServer           → Beast HTTP, /stream/{id}/{fileIndex}; one more for each share (a TV)
+│   ├── RequestLog            → what the server is asked and what it answers, in the log
 │   ├── MkvSubtitleSource, Mp4MkvFile → a shared file rebuilt with subtitles inside
 │   └── Mp4ChapterlessSource → a shared MP4 without the text track of its chapters
 └── ControlApiServer          → Beast HTTP, REST JSON API
@@ -52,7 +54,7 @@ SeekServeEngine (facade)
 ### 4 Thread Domains
 
 1. **libtorrent internal** — network I/O, disk I/O. Never touched directly.
-2. **AlertDispatcher thread** — Dedicated thread running `pop_alerts()` in a loop. Dispatches typed alerts to registered handlers. Handlers must not block.
+2. **AlertDispatcher thread** — Dedicated thread running `pop_alerts()` in a loop. Dispatches typed alerts to registered handlers. Handlers must not block. When libtorrent says that its queue was full, the engine asks again what the lost alerts would have said (`engine_dropped_alerts.cpp`, app #595).
 3. **Boost.Asio io_context** — Runs HTTP servers (accept loops), tick timer. Thread-per-connection for long-running streams.
 4. **Caller thread** — Creates engine, calls public API.
 
@@ -65,7 +67,10 @@ SeekServeEngine (facade)
 | StreamingScheduler | `std::mutex` | Alert + HTTP threads both access |
 | ByteSource::read() | `condition_variable` | HTTP thread waits, alert thread signals |
 | OfflineCacheManager | `std::mutex` | SQLite WAL mode for concurrent access |
-| Engine states/events | `std::mutex` | Separate mutexes for states_ and event_cb_ |
+| WrittenPieces | `std::mutex` | Alert thread writes, HTTP threads read; one for each torrent, found under `written_mu_` |
+| The engine's stream server | `std::mutex` | `http_server_mu_`: replaced at each start, read as a copy of the pointer (app #686) |
+| Start and stop of the servers | `std::mutex` | `lifecycle_mu_`: one at a time, taken before any other |
+| Engine states/events | `std::mutex` | Separate mutexes for states_, event_cb_, the shares and the resume data |
 
 ## Data Flow
 
@@ -83,14 +88,15 @@ SeekServeEngine (facade)
 
 1. libtorrent downloads piece, fires `piece_finished_alert`
 2. AlertDispatcher calls handler on its dedicated thread
-3. Handler: `PieceAvailabilityIndex::mark_complete()` (atomic)
-4. Handler: `ByteSource::notify_piece_complete()` (cv notify)
-5. Handler: `StreamingScheduler::on_piece_complete()` (update state)
+3. Handler: `WrittenPieces::on_verified()` (the piece is there, not known to be in the file until the next flush)
+4. Handler: `PieceAvailabilityIndex::mark_complete()` (atomic)
+5. Handler: `ByteSource::notify_piece_complete()` (cv notify)
+6. Handler: `StreamingScheduler::on_piece_complete()` (update state)
 
 ### Torrent Persistence
 
 1. `add_torrent()` saves URI to SQLite `torrents` table
-2. `remove_torrent()` deletes URI from `torrents` table before session removal
+2. `remove_torrent()` deletes URI from `torrents` table before session removal, and the rows of the files when they are deleted too
 3. Engine constructor reads the `torrents` table and adds each torrent again: from its resume data, paused, when `resume_data` is on; else from its URI, running
 4. Failed restores are cleaned up (stale entries removed from DB)
 
