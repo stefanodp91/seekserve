@@ -1288,10 +1288,9 @@ TEST_F(MultiFileTorrent, AFileThatWentIsNotWholeAnyMore) {
 // App BUG-202: a file deleted while the engine has its torrent stays whole
 // for libtorrent, which keeps the pieces it had in memory, and the app took
 // the empty file for a finished download. Asked to check the torrent again,
-// the engine finds the file gone and downloads it again. The check lets every
-// peer go, and libtorrent takes one back only after min_reconnect_time: here
-// a second, with the app's other choice (the seeder kept when a file is
-// whole, app BUG-198), so the test waits for the check and not for that.
+// the engine finds the file gone and downloads it again. The seeder is
+// kept when a file is whole (app BUG-198), as in the app, and one that left
+// waits a second alone (min_reconnect_time).
 TEST_F(MultiFileTorrent, AFileDeletedWhileTheEngineRunsComesAgainAfterARecheck) {
     LoopbackSocks5 proxy;
     ASSERT_NE(proxy.port(), 0);
@@ -1422,6 +1421,72 @@ TEST_F(MultiFileTorrent, AfterARecheckADeletedFileThatIsMappedComesAgain) {
         << engine.get_status_json(id);
 }
 
+// libtorrent took back a peer it had let go only after min_reconnect_time, a
+// minute, also when the peer had done nothing: a recheck lets every peer go
+// (app #716), and so does a pause (app #717). In both tests that time is as it
+// is by default, longer than they wait. The seeder may hear of the old
+// connection's end after the new one opens, and would refuse a duplicate from
+// the same address: here it takes it, since only our wait is under test.
+void stay_and_take_duplicates(lt::session& seeder) {
+    lt::settings_pack sp;
+    sp.set_bool(lt::settings_pack::allow_multiple_connections_per_ip, true);
+    // With the whole torrent here it would leave by itself, both being seeds:
+    // that is not a peer we let go, and it waits min_reconnect_time.
+    sp.set_bool(lt::settings_pack::close_redundant_connections, false);
+    seeder.apply_settings(sp);
+}
+
+TEST_F(MultiFileTorrent, ThePeersComeBackAsSoonAsARecheckEnds) {
+    LoopbackSocks5 proxy;
+    ASSERT_NE(proxy.port(), 0);
+    auto seeder = start_seeder();
+    stay_and_take_duplicates(*seeder);
+    auto config = engine_config(proxy.port());
+    config.session.close_redundant_connections = false;
+    SeekServeEngine engine(config);
+    CompletedFiles completed(engine);
+
+    const TorrentId id = add(engine, *seeder);
+    const FileIndex e03 = index_of(engine, id, kE03);
+    ASSERT_GE(e03, 0);
+    ASSERT_TRUE(engine.select_file(id, e03));
+    ASSERT_TRUE(wait_for([&] { return completed.has(e03); })) << engine.get_status_json(id);
+    // Twice: the second time is no worse than the first.
+    for (int check = 1; check <= 2; ++check) {
+        fs::remove(dir_ / "engine" / kFolder / kE03);
+        ASSERT_TRUE(engine.recheck_torrent(id));
+        ASSERT_TRUE(wait_for([&] { return downloaded(kE03) == seeded(kE03); }))
+            << "check " << check << ": " << engine.get_status_json(id);
+    }
+}
+
+TEST_F(MultiFileTorrent, ThePeersComeBackAsSoonAsAPauseEnds) {
+    LoopbackSocks5 proxy;
+    ASSERT_NE(proxy.port(), 0);
+    proxy.limit_download(kTrickle);
+    auto seeder = start_seeder();
+    stay_and_take_duplicates(*seeder);
+    auto config = engine_config(proxy.port());
+    config.session.close_redundant_connections = false;
+    SeekServeEngine engine(config);
+    CompletedFiles completed(engine);
+
+    const TorrentId id = add(engine, *seeder);
+    const FileIndex e02 = index_of(engine, id, kE02);
+    ASSERT_GE(e02, 0);
+    ASSERT_TRUE(engine.select_file(id, e02));
+    for (int pause = 1; pause <= 2; ++pause) {
+        ASSERT_TRUE(wait_for([&] { return status_of(engine, id).value("num_peers", 0) == 1; }))
+            << "before pause " << pause << ": " << engine.get_status_json(id);
+        ASSERT_TRUE(engine.pause_torrent(id));
+        ASSERT_TRUE(wait_for([&] { return status_of(engine, id).value("num_peers", -1) == 0; }))
+            << "pause " << pause << ": " << engine.get_status_json(id);
+        ASSERT_TRUE(engine.resume_torrent(id));
+    }
+    proxy.limit_download(0);
+    EXPECT_TRUE(wait_for([&] { return completed.has(e02); })) << engine.get_status_json(id);
+}
+
 // libtorrent puts a torrent into error, and pauses it, when it cannot write a
 // file: here a folder takes the file's place. Nothing said so, and the app saw
 // a download with no data (app BUG-202, after the phone test P6-04; app
@@ -1456,8 +1521,7 @@ TEST_F(MultiFileTorrent, StartingATorrentInErrorTriesAgain) {
     LoopbackSocks5 proxy;
     ASSERT_NE(proxy.port(), 0);
     auto seeder = start_seeder();
-    // The recheck lets the seeder go; with the app's settings it comes back
-    // after min_reconnect_time, a second here.
+    // With the app's settings; a seeder that left waits a second alone.
     auto config = engine_config(proxy.port());
     config.session.close_redundant_connections = false;
     config.session.min_reconnect_time = std::chrono::seconds(1);
@@ -1484,8 +1548,7 @@ TEST_F(MultiFileTorrent, ResumingATorrentInErrorTriesAgain) {
     LoopbackSocks5 proxy;
     ASSERT_NE(proxy.port(), 0);
     auto seeder = start_seeder();
-    // The recheck lets the seeder go; with the app's settings it comes back
-    // after min_reconnect_time, a second here.
+    // With the app's settings; a seeder that left waits a second alone.
     auto config = engine_config(proxy.port());
     config.session.close_redundant_connections = false;
     config.session.min_reconnect_time = std::chrono::seconds(1);

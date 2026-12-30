@@ -21,6 +21,18 @@ changelog says what they change (for the engine app #594, #595, #630, #686); the
   `WrittenPiecesQuotaTest.TheServersStartAgainWhileFilesEnd` shows the race of app #686 only in `tsan`. The other
   groups were not run there.
 
+App #716 and #717, after `74883ee`: `patches/libtorrent/0020`, the peers let go for a pause or a check come back at once.
+Not published, not pinned.
+
+- Seen passing, offline groups only: in `debug` 450 unit, 45 disk, 55 C API, 214 integration and 46 pending write; in `slim`
+  446 (one skipped), 45, 55, 209 and 46. Both new tests fail without the patch (20 s with no peer; the wait was 58 s).
+- Left as it is: seeds that leave on their own when the whole torrent is here still wait at least 60 s, so a file deleted and
+  wanted again within a minute of the end waits for them (with `share_when_finished` on, maybe until another peer is known:
+  read in the code, not tried); the queue's own pause still makes its peers wait; a peer that hears late of the old
+  connection's end refuses the new one as a duplicate, and waits as before; in the first 3 minutes of a session the peers let
+  go lose their precedence in the resume data, when more than 100 are known.
+- Test groups run at the same time need a `TMPDIR` each: `HttpRangeServerTest` uses one fixed file.
+
 App #713, after `2a4ba3d`: `patches/libtorrent/0019`, the length of a file wanted again after it was deleted. Not published,
 not pinned.
 

@@ -33,8 +33,10 @@ struct SessionConfig {
     // wanted piece, libtorrent disconnects the seeds. Off = the connections
     // stay, so the next file of a pack starts at once (app BUG-198).
     bool close_redundant_connections = true;
-    // libtorrent's min_reconnect_time: how long a peer that was let go waits
-    // before it is taken back (multiplied by its failure count).
+    // libtorrent's min_reconnect_time: how long a peer that left waits before
+    // it is taken back (multiplied by its failures plus one). Those let go
+    // for a pause asked of the engine or a check do not wait; those of the
+    // queue's own pause do (patches/libtorrent/0020, app #716, #717).
     std::chrono::seconds min_reconnect_time{60};
     // libtorrent's tracker_completion_timeout: how long a tracker has to
     // answer before it counts as not reached (its own default is 10 s in

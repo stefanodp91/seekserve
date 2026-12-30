@@ -1,0 +1,26 @@
+seekserve's patch to libtorrent (app #716, #717), applied by the top
+CMakeLists.txt before libtorrent is built, on top of the submodule's commit and
+of those before.
+
+Pausing a torrent and checking its files again let every peer go
+(disconnect_all), and peer_list::connection_closed marks each as just seen: a
+torrent resumed, or checked, took none back before min_reconnect_time, a minute
+by default. That wait is for peers that left or failed, and these are let go by
+us. fast_reconnect is libtorrent's own way to skip it, with its own limit for a
+peer that never completes a handshake.
+
+The queue's own pause (graceful_pause) does not come through here: its peers
+still wait, if the queue starts the torrent again within that time.
+
+--- a/src/torrent.cpp
++++ b/src/torrent.cpp
+@@ -9375,6 +9375,9 @@
+ 		{
+ 			TORRENT_INCREMENT(m_iterating_connections);
+ 			TORRENT_ASSERT(p->associated_torrent().lock().get() == this);
++			// seekserve: we let the peer go, it did not leave. Without
++			// this it would wait for min_reconnect_time to be taken back.
++			p->fast_reconnect(true);
+ 			p->disconnect(ec, op);
+ 		}
+ 

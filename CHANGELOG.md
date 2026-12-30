@@ -23,6 +23,12 @@
   the engine started anew: libtorrent copied what its part file had of it into a new, still empty file. Files of at least
   `mmap_file_size_cutoff` (40 blocks, 640 KiB) alone. `patches/libtorrent/0019` gives the file its length first.
 
+### Fixed — A minute with no peers after a pause or a check of the files (app #716, #717)
+
+- libtorrent lets every peer go for `ss_pause_torrent` and for a check, and took none back before `min_reconnect_time`
+  (60 s), as if they had left by themselves. With `patches/libtorrent/0020` they no longer wait. Those the queue lets go by
+  itself, and those that had already left on their own, still do.
+
 ### Fixed — What the alerts lost to a full queue would have said (app #595)
 
 - They were only counted. A piece the engine was not told of could be saved as there before it was written, and one whose

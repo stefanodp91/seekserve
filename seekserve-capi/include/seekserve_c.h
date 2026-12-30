@@ -39,7 +39,8 @@ typedef void (*ss_event_callback_t)(const char* event_json, void* user_data);
 //     piece there, disconnect the seeds; false keeps them, so the next file
 //     of a pack starts at once (app BUG-198).
 //   "min_reconnect_time" (int, seconds, default 60): how long a peer that
-//     was let go waits before it is taken back.
+//     left waits before it is taken back; those the engine
+//     lets go for ss_pause_torrent or a check do not wait.
 //   "tracker_answer_timeout" (int, seconds, default 30): how long a tracker
 //     has to answer before it counts as not reached (app #542).
 //   "peer_share_interval" (int, seconds, default 0 = never): how often each
@@ -170,7 +171,7 @@ ss_error_t ss_pause_torrent(SeekServeEngine* engine,
 /* Resumes a torrent in the download queue. A torrent libtorrent put into
  * error ("torrent_error" in ss_get_status) is checked again first: the
  * check clears the error and reads the files again, and lets its peers go
- * (they come back after min_reconnect_time). */
+ * while it lasts. */
 __attribute__((visibility("default")))
 ss_error_t ss_resume_torrent(SeekServeEngine* engine,
                              const char* torrent_id);

@@ -83,7 +83,7 @@ Downloads, sharing and resume data:
 | `resume_save_interval` | 0 = only on events | Seconds between saves of a torrent that changed |
 | `delete_wait_timeout_ms` | 3000 | How long an add waits for the files of torrents removed with theirs to be deleted; the caller waits as long |
 | `close_redundant_connections` | `true` | With every wanted piece there, disconnect the seeds; `false` keeps them for the next file of a pack |
-| `min_reconnect_time` | 60 | Seconds before a peer that was let go is taken back |
+| `min_reconnect_time` | 60 | Seconds before a peer that left is taken back; those the engine lets go for `ss_pause_torrent` or a check do not wait |
 | `tracker_answer_timeout` | 30 | Seconds a tracker has to answer before it counts as not reached |
 | `share_when_finished` | `true` | `false`: a torrent with every wanted piece gives almost nothing (a byte a second) and makes no new connection only to give |
 | `reduced_upload_slots` | 2 | How many peers get pieces from us in the reduced gear (`ss_set_upload_gear`) |
