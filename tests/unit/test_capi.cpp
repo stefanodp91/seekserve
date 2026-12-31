@@ -270,7 +270,10 @@ TEST_F(CApiTest, AddTorrentSmallBuffer) {
     EXPECT_EQ(ss_add_torrent_with_file(engine, magnet.c_str(), path.c_str(), id_buf, 40),
               SS_ERR_INVALID_ARG);
     EXPECT_STREQ(id_buf, "");
+    // A buffer of no length is not touched, not even to empty it.
+    std::strcpy(id_buf, "before");
     EXPECT_EQ(ss_add_torrent(engine, path.c_str(), id_buf, 0), SS_ERR_INVALID_ARG);
+    EXPECT_STREQ(id_buf, "before");
 
     // The same call with the room for it gives the ID, digits and null.
     EXPECT_EQ(ss_add_torrent(engine, path.c_str(), id_buf, 41), SS_OK);

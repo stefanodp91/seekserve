@@ -46,7 +46,8 @@ Both HTTP servers bind to `127.0.0.1` by default. This prevents remote access to
 
 ## Request Size Limits
 
-- Control API does not take a request body over 1 MB: the answer is `413`, and the connection is closed
+- Control API does not take a request body over 1 MB: the answer is `413`, and the connection is
+  closed. Up to 16 MB more of that body are read and thrown away, so that the client gets the answer
 
 ## Proxy
 
@@ -70,7 +71,8 @@ Both HTTP servers bind to `127.0.0.1` by default. This prevents remote access to
 - C API uses `new char[]` / `delete[]` for library-owned strings
 - Callers must use `ss_free_string()` to deallocate
 - Null checks on all C API entry points (return `SS_ERR_INVALID_ARG`)
-- `ss_add_torrent()` never writes past its output buffer: an ID that does not fit is cut, so give it 65 bytes
+- `ss_add_torrent()` never writes past its output buffer: an ID that does not fit is not given, the buffer is left empty
+  and the call is `SS_ERR_INVALID_ARG`. 65 bytes are enough for any; with a length of 0 the buffer is not touched
 
 ## Thread Safety
 

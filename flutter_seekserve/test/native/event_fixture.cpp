@@ -2,7 +2,6 @@
 // separate new[] buffer, matching seekserve-capi/src/seekserve_c.cpp.
 #include "../../native_header/seekserve_c.h"
 
-#include <algorithm>
 #include <cstring>
 #include <thread>
 
@@ -58,10 +57,13 @@ void ss_free_string(char* value) {
 }
 
 ss_error_t ss_add_torrent(SeekServeEngine*, const char* id, char* out, int32_t size) {
-    if (!out || size <= 0) return SS_ERR_INVALID_ARG;
-    auto length = std::min<std::size_t>(std::strlen(id), size - 1);
-    std::memcpy(out, id, length);
-    out[length] = 0;
+    if (!out) return SS_OK;  // the ID is not wanted
+    if (size <= 0) return SS_ERR_INVALID_ARG;
+    if (std::strlen(id) >= static_cast<std::size_t>(size)) {
+        out[0] = '\0';
+        return SS_ERR_INVALID_ARG;
+    }
+    std::strcpy(out, id);
     return SS_OK;
 }
 

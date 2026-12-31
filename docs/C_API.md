@@ -107,9 +107,10 @@ needed: the default locations do not exist there, and OpenSSL ignores
 ```c
 // Add torrent from .torrent file path or magnet URI
 // out_torrent_id: buffer for the hex torrent ID: 65 bytes, as a v2 one has 64
-// digits and the null; NULL when it is not wanted. In a buffer too short for it
-// there is no ID, and the call is SS_ERR_INVALID_ARG: the torrent is added all
-// the same, and the same call with a longer buffer gives its ID.
+// digits and the null; NULL when it is not wanted. A buffer too short for it is
+// left empty (with a length of 0 it is not touched), and the call is
+// SS_ERR_INVALID_ARG: the torrent is added all the same, and the same call with
+// a longer buffer gives its ID.
 // Waits up to delete_wait_timeout_ms for the files of the torrents removed
 // with delete_files to be gone. SS_ERR_TIMEOUT when this same torrent is still
 // being deleted: try again. Never from inside the event callback.

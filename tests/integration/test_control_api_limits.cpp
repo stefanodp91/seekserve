@@ -48,8 +48,7 @@ protected:
         cache.db_path = (dir_ / "cache.db").string();
         cache_ = std::make_unique<OfflineCacheManager>(cache);
         range_server_ = std::make_shared<HttpRangeServer>(ioc_, ServerConfig{});
-        api_ = std::make_unique<ControlApiServer>(ioc_, *sessions_, catalog_, *range_server_,
-                                                  *cache_, "tok", 1s);
+        api_ = make_api(1s);
         auto started = api_->start(0);
         ASSERT_TRUE(started.ok());
         port_ = started.value();
@@ -62,6 +61,11 @@ protected:
         if (io_thread_.joinable()) io_thread_.join();
         api_.reset();
         std::filesystem::remove_all(dir_);
+    }
+
+    std::unique_ptr<ControlApiServer> make_api(std::chrono::seconds read_timeout) {
+        return std::make_unique<ControlApiServer>(ioc_, *sessions_, catalog_, *range_server_,
+                                                  *cache_, "tok", read_timeout);
     }
 
     // A connection that has sent `text` and waits.
@@ -108,23 +112,39 @@ protected:
         return status_line(client(request(path)));
     }
 
-    // The same to a POST with a body of `size` bytes, all of them sent as
-    // long as the server takes them.
-    std::string answer_to_body(std::size_t size) {
-        auto socket = client("POST /api/torrents HTTP/1.1\r\nHost: 127.0.0.1\r\n"
-                             "Authorization: Bearer tok\r\nContent-Length: " +
-                             std::to_string(size) + "\r\n\r\n");
-        boost::system::error_code ec;
-        net::write(socket, net::buffer(std::string(size, 'x')), ec);
-        return status_line(std::move(socket));
+    // What a POST with a body of `size` bytes begins with.
+    static std::string post_of(std::size_t size) {
+        return "POST /api/torrents HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+               "Authorization: Bearer tok\r\nContent-Length: " +
+               std::to_string(size) + "\r\n\r\n";
     }
 
-    static std::string status_line(tcp::socket socket) {
+    // The whole answer to it, its body sent as long as the server takes it.
+    std::string whole_answer_to_body(std::size_t size) {
+        auto socket = client(post_of(size));
+        boost::system::error_code ec;
+        net::write(socket, net::buffer(std::string(size, 'x')), ec);
+        return text_of(std::move(socket));
+    }
+
+    std::string answer_to_body(std::size_t size) {
+        return first_line(whole_answer_to_body(size));
+    }
+
+    static std::string text_of(tcp::socket socket) {
         std::string text;
         char some[512];
         boost::system::error_code ec;
         while (!ec) text.append(some, socket.read_some(net::buffer(some), ec));
+        return text;
+    }
+
+    static std::string first_line(const std::string& text) {
         return text.substr(0, text.find("\r\n"));
+    }
+
+    static std::string status_line(tcp::socket socket) {
+        return first_line(text_of(std::move(socket)));
     }
 
     std::filesystem::path dir_;
@@ -179,6 +199,31 @@ TEST_F(ControlApiLimitsTest, ABodyTooLargeIsAnswered) {
     EXPECT_EQ(answer_to_body(kMaxBody + 1), "HTTP/1.1 413 Payload Too Large");
     EXPECT_EQ(answer_to_body(8 * kMaxBody), "HTTP/1.1 413 Payload Too Large");
     EXPECT_EQ(answer(), "HTTP/1.1 200 OK");
+}
+
+// A page of another origin reads why it was refused, as every other answer.
+TEST_F(ControlApiLimitsTest, ABodyTooLargeIsAnsweredToAnyOrigin) {
+    EXPECT_NE(whole_answer_to_body(kMaxBody + 1).find("Access-Control-Allow-Origin: *\r\n"),
+              std::string::npos);
+}
+
+// Without a time limit nothing else would end a client that never stops.
+TEST_F(ControlApiLimitsTest, ABodyWithoutEndIsClosedAlsoWithoutATimeLimit) {
+    auto api = make_api(0s);
+    auto started = api->start(0);
+    ASSERT_TRUE(started.ok());
+    port_ = started.value();
+
+    constexpr std::size_t kEndless = 256 * kMaxBody;
+    auto socket = client(post_of(kEndless));
+    const std::string some(kMaxBody, 'x');
+    std::size_t sent = 0;
+    boost::system::error_code ec;
+    while (!ec && sent < kEndless / 2) sent += net::write(socket, net::buffer(some), ec);
+    EXPECT_TRUE(ec) << "still taken after " << sent << " bytes";
+
+    socket.close();
+    api->stop();
 }
 
 TEST_F(ControlApiLimitsTest, TheLargestBodyIsRead) {

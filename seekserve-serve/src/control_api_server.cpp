@@ -245,6 +245,8 @@ void ControlApiServer::handle_connection(tcp::socket& socket) {
     beast::flat_buffer buffer;
     // Beast refuses a larger body by itself, before it is all read.
     static constexpr std::uint64_t kMaxBodySize = 1024 * 1024;
+    // Of a body refused for its size, how much is read and thrown away.
+    static constexpr std::uint64_t kMaxDiscardedBytes = 16 * kMaxBodySize;
     http::request_parser<http::string_body> parser;
     parser.body_limit(kMaxBodySize);
 
@@ -268,20 +270,27 @@ void ControlApiServer::handle_connection(tcp::socket& socket) {
         });
     http::read(stream, buffer, parser, ec);
     if (ec == http::error::body_limit) {
+        // Without the path: nobody has checked the token yet.
+        logger::warn("ControlApiServer: {} refused: body over {} bytes",
+                     parser.get().method_string(), kMaxBodySize);
         http::response<http::string_body> res{http::status::payload_too_large,
                                               parser.get().version()};
         res.set(http::field::server, "SeekServe/0.1");
         res.set(http::field::content_type, "application/json");
         res.set(http::field::connection, "close");
+        res.set(http::field::access_control_allow_origin, "*");
         res.body() = R"({"error":"Request body too large"})";
         res.prepare_payload();
         http::write(stream, res, ec);
         // The rest of the body is read and thrown away, within the time of the
         // request: closed with bytes unread, the connection would be reset and
-        // the client could lose the answer.
+        // the client could lose the answer. Not without end, for a client that
+        // never stops when there is no time limit.
         if (!ec) socket.shutdown(tcp::socket::shutdown_send, ec);
         std::array<char, 16 * 1024> rest;
-        while (!ec) stream.read_some(net::buffer(rest), ec);
+        std::uint64_t discarded = 0;
+        while (!ec && discarded < kMaxDiscardedBytes)
+            discarded += stream.read_some(net::buffer(rest), ec);
         return;
     }
     if (ec) {

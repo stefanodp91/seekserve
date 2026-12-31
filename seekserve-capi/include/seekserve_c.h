@@ -141,9 +141,10 @@ void ss_engine_destroy(SeekServeEngine* engine);
  * callback, it waits for itself, as long as the limit: call it from another
  * thread.
  * out_torrent_id takes the ID and its null: 65 bytes are enough for any, 41
- * for a v1 one; NULL when it is not wanted. With less room it is left empty
- * and the call is SS_ERR_INVALID_ARG, but the torrent is added: the same call
- * with a longer buffer gives its ID. */
+ * for a v1 one; NULL when it is not wanted. With less room it is left empty,
+ * or not touched when out_torrent_id_len is 0 or less, and the call is
+ * SS_ERR_INVALID_ARG, but the torrent is added: the same call with a longer
+ * buffer gives its ID. */
 __attribute__((visibility("default")))
 ss_error_t ss_add_torrent(SeekServeEngine* engine,
                           const char* uri,
