@@ -86,11 +86,17 @@ void ss_engine_destroy(SeekServeEngine* engine) {
     delete engine;
 }
 
-static void copy_id(const std::string& id, char* out, int32_t out_len) {
-    if (!out || out_len <= 0) return;
-    auto copy_len = std::min(static_cast<std::size_t>(out_len - 1), id.size());
-    std::memcpy(out, id.c_str(), copy_len);
-    out[copy_len] = '\0';
+// An ID cut short would name no torrent: without the room for it and its null
+// `out` is left empty. No `out`: the caller does not want the ID.
+static ss_error_t copy_id(const std::string& id, char* out, int32_t out_len) {
+    if (!out) return SS_OK;
+    if (out_len <= 0) return SS_ERR_INVALID_ARG;
+    if (id.size() >= static_cast<std::size_t>(out_len)) {
+        out[0] = '\0';
+        return SS_ERR_INVALID_ARG;
+    }
+    std::memcpy(out, id.c_str(), id.size() + 1);
+    return SS_OK;
 }
 
 ss_error_t ss_add_torrent(SeekServeEngine* engine, const char* uri,
@@ -100,8 +106,7 @@ ss_error_t ss_add_torrent(SeekServeEngine* engine, const char* uri,
     return guarded("ss_add_torrent", [&]() -> ss_error_t {
         auto result = engine->add_torrent(uri);
         if (!result) return map_error(result.error());
-        copy_id(result.value(), out_torrent_id, out_torrent_id_len);
-        return SS_OK;
+        return copy_id(result.value(), out_torrent_id, out_torrent_id_len);
     });
 }
 
@@ -113,8 +118,7 @@ ss_error_t ss_add_torrent_with_file(SeekServeEngine* engine, const char* magnet,
     return guarded("ss_add_torrent_with_file", [&]() -> ss_error_t {
         auto result = engine->add_torrent(magnet, "", torrent_path);
         if (!result) return map_error(result.error());
-        copy_id(result.value(), out_torrent_id, out_torrent_id_len);
-        return SS_OK;
+        return copy_id(result.value(), out_torrent_id, out_torrent_id_len);
     });
 }
 

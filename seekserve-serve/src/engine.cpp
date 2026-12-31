@@ -3,6 +3,7 @@
 #include "seekserve/auth_utils.hpp"
 #include "seekserve/file_source.hpp"
 #include "seekserve/mp4_chapterless_source.hpp"
+#include "error_event.hpp"
 #include "files_downloading.hpp"
 #include "read_numbers.hpp"
 #include "seekserve/tracker_list.hpp"
@@ -249,7 +250,7 @@ void SeekServeEngine::wire_alerts() {
         [this](const lt::add_torrent_alert& a) {
             if (a.error) {
                 logger::error("Engine: add_torrent error: {}", a.error.message());
-                fire_event("error", "{\"message\":\"" + a.error.message() + "\"}");
+                fire_event("error", error_event_data(a.error.message()));
                 return;
             }
             auto ti = a.handle.torrent_file();

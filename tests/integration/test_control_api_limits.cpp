@@ -29,6 +29,7 @@ using tcp = net::ip::tcp;
 using namespace std::chrono_literals;
 
 constexpr int kSlots = 20;  // the connections it serves at once
+constexpr std::size_t kMaxBody = 1024 * 1024;  // of a request
 
 class ControlApiLimitsTest : public ::testing::Test {
 protected:
@@ -104,7 +105,21 @@ protected:
 
     // The status line; empty when the server closed the connection.
     std::string answer(const std::string& path = "/api/torrents") {
-        auto socket = client(request(path));
+        return status_line(client(request(path)));
+    }
+
+    // The same to a POST with a body of `size` bytes, all of them sent as
+    // long as the server takes them.
+    std::string answer_to_body(std::size_t size) {
+        auto socket = client("POST /api/torrents HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                             "Authorization: Bearer tok\r\nContent-Length: " +
+                             std::to_string(size) + "\r\n\r\n");
+        boost::system::error_code ec;
+        net::write(socket, net::buffer(std::string(size, 'x')), ec);
+        return status_line(std::move(socket));
+    }
+
+    static std::string status_line(tcp::socket socket) {
         std::string text;
         char some[512];
         boost::system::error_code ec;
@@ -157,6 +172,17 @@ TEST_F(ControlApiLimitsTest, AClientThatDoesNotReadIsClosedToo) {
         line = answer();
     }
     EXPECT_EQ(line, "HTTP/1.1 200 OK");
+}
+
+// The answer must reach a client that is still sending what is refused.
+TEST_F(ControlApiLimitsTest, ABodyTooLargeIsAnswered) {
+    EXPECT_EQ(answer_to_body(kMaxBody + 1), "HTTP/1.1 413 Payload Too Large");
+    EXPECT_EQ(answer_to_body(8 * kMaxBody), "HTTP/1.1 413 Payload Too Large");
+    EXPECT_EQ(answer(), "HTTP/1.1 200 OK");
+}
+
+TEST_F(ControlApiLimitsTest, TheLargestBodyIsRead) {
+    EXPECT_EQ(answer_to_body(kMaxBody), "HTTP/1.1 400 Bad Request");  // it is not JSON
 }
 
 TEST_F(ControlApiLimitsTest, ARequestInTimeIsAnswered) {

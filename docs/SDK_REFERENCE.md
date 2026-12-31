@@ -512,7 +512,7 @@ Each cue needs a positive duration and UTF-8 text without NUL. The limits are 20
 
 ## REST control API
 
-Use the port returned by `ss_start_server` or `client.startServer()`. The range server uses a separate port. The [control server](../seekserve-serve/src/control_api_server.cpp) accepts JSON and supports CORS preflight with `OPTIONS`. When the engine has an auth token, pass `Authorization: Bearer <token>` or a `token` query parameter. A bearer header takes precedence.
+Use the port returned by `ss_start_server` or `client.startServer()`. The range server uses a separate port. The [control server](../seekserve-serve/src/control_api_server.cpp) accepts JSON and supports CORS preflight with `OPTIONS`. When the engine has an auth token, pass `Authorization: Bearer <token>` or a `token` query parameter. A bearer header takes precedence. A request body over 1 MB is answered with `413`.
 
 | Method | Path | Purpose or result |
 |---|---|---|

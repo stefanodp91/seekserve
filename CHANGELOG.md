@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `ss_add_torrent` and `ss_add_torrent_with_file` no longer cut an ID that does not fit in `out_torrent_id`, with `SS_OK`:
+  the buffer is left empty and the call is `SS_ERR_INVALID_ARG`. The torrent is added all the same, and the same call with a
+  longer buffer gives its ID. 65 bytes are enough for any ID; `NULL` still means that the ID is not wanted.
+
+### Fixed
+
+- The token of a request is the query parameter with that name alone. A parameter that ends the same (`mytoken=`), or a path
+  with `token=` in it, was taken for it when it came first, and the right token after it was refused with `403`. In the log
+  every value of this kind is masked: before, only the first one was.
+- A request to the control API with a body over 1 MB is answered with `413`. The connection was closed without an answer.
+- The event `error` is valid JSON whatever its message holds: quotes, backslashes and control characters were not escaped.
+
 ## 0.7.0 - 2026-12-30
 
 ### Added — What a stream server is asked, in the log (app #630)

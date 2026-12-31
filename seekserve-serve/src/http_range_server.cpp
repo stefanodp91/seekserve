@@ -82,7 +82,6 @@ static constexpr std::string_view kPassengerNeed = "need=1";
 struct ParsedTarget {
     std::string torrent_id;
     int file_index;
-    std::string token;
     bool passenger = false;
     bool need = false;
 };
@@ -107,13 +106,6 @@ static std::optional<ParsedTarget> parse_target(const std::string& target) {
     pt.torrent_id = parts->id;
     pt.file_index = *file_index;
 
-    // Parse token from query
-    auto tpos = query.find("token=");
-    if (tpos != std::string::npos) {
-        auto val_start = tpos + 6;
-        auto amp = query.find('&', val_start);
-        pt.token = query.substr(val_start, amp == std::string::npos ? amp : amp - val_start);
-    }
     for (std::size_t from = 0; from <= query.size();) {
         auto amp = query.find('&', from);
         auto to = amp == std::string::npos ? query.size() : amp;
@@ -124,15 +116,6 @@ static std::optional<ParsedTarget> parse_target(const std::string& target) {
     }
 
     return pt;
-}
-
-// Strip token= from URL for safe logging
-static std::string sanitize_url(std::string_view url) {
-    auto pos = url.find("token=");
-    if (pos == std::string_view::npos) return std::string(url);
-    auto end = url.find('&', pos);
-    return std::string(url.substr(0, pos)) + "token=***" +
-           (end != std::string_view::npos ? std::string(url.substr(end)) : "");
 }
 
 HttpRangeServer::HttpRangeServer(net::io_context& ioc, const ServerConfig& config)
@@ -547,7 +530,7 @@ void HttpRangeServer::handle_connection(tcp::socket& socket) {
         return;
     }
     logger::debug("HttpRangeServer: {} {} range={}",
-                  req.method_string(), sanitize_url(req.target()),
+                  req.method_string(), mask_token(req.target()),
                   req.count(http::field::range) ? std::string(req[http::field::range]) : "(none)");
 
     const auto parsed = parse_target(std::string(req.target()));

@@ -261,12 +261,22 @@ TEST_F(CApiTest, AddTorrentSmallBuffer) {
     SeekServeEngine* engine = ss_engine_create(config.c_str());
     ASSERT_NE(engine, nullptr);
 
-    // Buffer too small for full hash — should truncate
-    char id_buf[10] = {};
+    // An ID cut short names no torrent: an error, and no ID.
     auto path = torrent_path();
-    ss_error_t err = ss_add_torrent(engine, path.c_str(), id_buf, sizeof(id_buf));
-    EXPECT_EQ(err, SS_OK);
-    EXPECT_EQ(std::strlen(id_buf), 9u);  // 10-1 for null terminator
+    char id_buf[65] = "before";
+    EXPECT_EQ(ss_add_torrent(engine, path.c_str(), id_buf, 40), SS_ERR_INVALID_ARG);
+    EXPECT_STREQ(id_buf, "");
+    const auto magnet = std::string("magnet:?xt=urn:btih:") + std::string(40, 'a');
+    EXPECT_EQ(ss_add_torrent_with_file(engine, magnet.c_str(), path.c_str(), id_buf, 40),
+              SS_ERR_INVALID_ARG);
+    EXPECT_STREQ(id_buf, "");
+    EXPECT_EQ(ss_add_torrent(engine, path.c_str(), id_buf, 0), SS_ERR_INVALID_ARG);
+
+    // The same call with the room for it gives the ID, digits and null.
+    EXPECT_EQ(ss_add_torrent(engine, path.c_str(), id_buf, 41), SS_OK);
+    EXPECT_EQ(std::strlen(id_buf), 40u);
+    // Nobody asked for the ID.
+    EXPECT_EQ(ss_add_torrent(engine, path.c_str(), nullptr, 0), SS_OK);
 
     ss_engine_destroy(engine);
 }

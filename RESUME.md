@@ -50,6 +50,11 @@ python3 -B tests/test_release_guide.py -v
   the race of app #686 only there. `slim` and `tsan` were configured with nothing to download (vcpkg's local cache).
 - The new tests of `0019` and `0020` fail without their patch: three times out of three; 20 s with no peer (the wait was 58 s).
 
+**After 0.7.0, not published yet (2026-12-31).** Four small fixes, in the changelog under "Unreleased": the token is the
+parameter with that name alone, a body over 1 MB gets its `413`, the event `error` is always valid JSON, an ID that does not
+fit is an error. Seven new unit tests and two of integration: 457, 45, 55, 216, 46 in `debug`; 453, 45, 55, 211 in `slim`,
+where the pending write tests were not run.
+
 **To resume.** Read this section and the issues of the app (`repo:seekserve`); `git submodule update extern/libtorrent` after a pull,
 with the old patches taken away first (`git -C extern/libtorrent checkout -- .`). An app that moves to 0.7.0 pins one commit for
 `flutter_seekserve`, `flutter_seekserve_ui` and the three packages of `external/media_kit`, and builds its library again: the

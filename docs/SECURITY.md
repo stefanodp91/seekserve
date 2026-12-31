@@ -46,7 +46,7 @@ Both HTTP servers bind to `127.0.0.1` by default. This prevents remote access to
 
 ## Request Size Limits
 
-- Control API does not take a request body over 1 MB: the connection is closed without an answer
+- Control API does not take a request body over 1 MB: the answer is `413`, and the connection is closed
 
 ## Proxy
 
