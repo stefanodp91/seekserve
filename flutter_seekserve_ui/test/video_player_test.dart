@@ -12,6 +12,7 @@ import 'support/fake_video.dart';
 const _audio = [AudioTrack('1', 'Italiano', 'it'), AudioTrack('2', 'English', 'en')];
 const _subtitles = [SubtitleTrack('1', 'Italiano', 'it'), SubtitleTrack('2', 'English', 'en')];
 const _film = 'http://127.0.0.1:1/stream/film/0';
+const _phoneFilm = 'file:///films/film.mkv';
 const _otherFilm = 'http://127.0.0.1:1/stream/other/0';
 const _subtitleFile = FileInfo(index: 3, path: 'Film.it.srt', size: 10);
 const _stuckAfter = Duration(milliseconds: 80);
@@ -43,6 +44,7 @@ void main() {
     TextScaler textScaler = TextScaler.noScaling,
     String? fontFamily,
     bool startPaused = false,
+    bool loadsSubtitlesBeside = true,
     void Function(Duration position, Duration duration)? onPosition,
     void Function(SsSubtitleChoice choice)? onChosen,
     void Function(int fileIndex)? onFileRequested,
@@ -64,6 +66,7 @@ void main() {
               torrentFiles: files,
               pauseInBackground: true,
               startPaused: startPaused,
+              loadsSubtitlesBeside: loadsSubtitlesBeside,
               onPosition: onPosition,
               onSubtitleChosen: onChosen,
               onFileSelectRequested: onFileRequested,
@@ -197,6 +200,29 @@ void main() {
       await says(tester, 'A line');
       expect(drawn(tester), 30);
       await leave(tester);
+    });
+  });
+
+  group('the subtitles beside a film of the phone', () {
+    testWidgets('are left to mpv', (tester) async {
+      await show(tester, url: _phoneFilm);
+      await tester.pump(FakeMpv.opening);
+
+      expect(mpv().openedWith.single, isNot(contains('sub-auto')));
+    });
+
+    testWidgets('are not loaded, and so not shown, when the app lists them itself', (tester) async {
+      await show(tester, url: _phoneFilm, loadsSubtitlesBeside: false);
+      await tester.pump(FakeMpv.opening);
+
+      expect(mpv().openedWith.single, containsPair('sub-auto', 'no'));
+    });
+
+    testWidgets('a stream still waits as long as it takes', (tester) async {
+      await show(tester, loadsSubtitlesBeside: false);
+      await tester.pump(FakeMpv.opening);
+
+      expect(mpv().openedWith.single, {'network-timeout': '0', 'sub-auto': 'no'});
     });
   });
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added — A film of the phone without the subtitles mpv finds beside it (app #756)
+
+- `SsVideoPlayer.loadsSubtitlesBeside`, true as before. mpv loads the subtitle files with the film's name beside a `file://`
+  film and turns one on, whatever its language. An app that lists those files in `torrentFiles` sets it to false: the film
+  starts as the same one in streaming, and the menu does not change.
+
 ## 0.7.1 - 2027-01-01
 
 ### Changed

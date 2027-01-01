@@ -48,6 +48,11 @@ class FakeMpv extends Fake implements NativePlayer {
   /// What it was asked, in order: `open 0:30:00 play`, `audio 2`…
   final asked = <String>[];
 
+  final _options = <String, String>{};
+
+  /// The properties set before each `open()`, as mpv reads them there.
+  final openedWith = <Map<String, String>>[];
+
   /// What mpv answers to a property; empty for one it does not know.
   final properties = <String, String>{};
   final _observers = <String, Future<void> Function(String)>{};
@@ -58,6 +63,7 @@ class FakeMpv extends Fake implements NativePlayer {
 
   Future<void> _open(Playable playable, {required bool play}) async {
     final start = (playable as Media).start;
+    openedWith.add({..._options});
     asked.add('open ${formatDuration(start ?? Duration.zero)} ${play ? 'play' : 'pause'}');
     state = PlayerState(volume: state.volume);
     _said.playingController.add(false);
@@ -156,7 +162,8 @@ class FakeMpv extends Fake implements NativePlayer {
   }
 
   @override
-  Future<void> setProperty(String property, String value, {bool waitForInitialization = true}) async {}
+  Future<void> setProperty(String property, String value, {bool waitForInitialization = true}) async =>
+      _options[property] = value;
 
   @override
   Future<String> getProperty(String property, {bool waitForInitialization = true}) async =>
