@@ -1,6 +1,5 @@
 /// An error of the player that the video gets over (app BUG-279): mpv may
-/// say it could not open the hardware decoder, take the software one by
-/// itself and play on. The error goes once the video moves on after it.
+/// say one and play on. The error goes once the video moves on after it.
 ///
 /// The first point said after the error is where the video stands, the
 /// point a player opens at included: only a later point past it says that

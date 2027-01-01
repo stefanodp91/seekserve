@@ -49,6 +49,7 @@ void main() {
     void Function(SsSubtitleChoice choice)? onChosen,
     void Function(int fileIndex)? onFileRequested,
     void Function(String id, SsSubtitleHost host)? onExtra,
+    void Function(String message)? onError,
   }) async {
     await tester.pumpWidget(
       Directionality(
@@ -71,6 +72,7 @@ void main() {
               onSubtitleChosen: onChosen,
               onFileSelectRequested: onFileRequested,
               onExtraSubtitleSelected: onExtra,
+              onError: onError,
               onSubtitleHost: onHost,
               streamUrlBuilder: (index) => 'http://127.0.0.1:1/stream/film/$index',
               createVideo: () {
@@ -798,6 +800,30 @@ void main() {
       await opensNow(tester);
 
       expect((opened().last, mpv().state.playing), ('open 30:00 pause', false));
+      await leave(tester);
+    });
+  });
+
+  group('a decoder that does not open', () {
+    testWidgets('is no error while mpv has another to try', (tester) async {
+      final told = <String>[];
+      await show(tester, onError: told.add);
+      mpv().saysError('Could not open codec.');
+      await tester.pump();
+      expect(controls.error.value, isNull);
+      expect(told, isEmpty);
+      await leave(tester);
+    });
+
+    testWidgets('is one when it was the last', (tester) async {
+      const last = "Failed to initialize a decoder for codec 'hevc'.";
+      final told = <String>[];
+      await show(tester, onError: told.add);
+      mpv().saysError('Could not open codec.');
+      mpv().saysError(last);
+      await tester.pump();
+      expect(controls.error.value, last);
+      expect(told, [last]);
       await leave(tester);
     });
   });

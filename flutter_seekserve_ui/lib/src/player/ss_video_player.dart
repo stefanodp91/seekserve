@@ -460,7 +460,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     timeline.positions.listen((p) {
       positions?.update(position: p);
       // The video moved on after an error: the error was not the end of
-      // it, such as a hardware decoder that did not open (app BUG-279).
+      // it (app BUG-279).
       if (_recovery.moved(p) && mounted && _controls.error.value != null) {
         setState(_controls.recovered);
       }
@@ -481,6 +481,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
         });
         return;
       }
+      if (ssIsDecoderAttempt(err)) return;
       _recovery.failed();
       _fail(widget.strings.playerError(err));
     });

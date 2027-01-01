@@ -1,9 +1,8 @@
 import 'package:flutter_seekserve_ui/flutter_seekserve_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// An error of the player that the video gets over (app BUG-279): mpv
-/// says it could not open the hardware decoder, takes the software one by
-/// itself and the video plays; the error goes once the video moves on.
+/// An error of the player that the video gets over (app BUG-279): mpv says
+/// one and plays on; the error goes once the video moves on.
 void main() {
   test('without an error nothing is taken away', () {
     final recovery = SsPlayerRecovery();

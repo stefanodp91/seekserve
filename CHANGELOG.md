@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A decoder that does not open, such as the hardware one, is no longer told as an error of the player while mpv goes on to
+  the next one (app #766): on a slow stream `SsPlayerControls.error` and `onError` said that the video did not open until it moved. When
+  no decoder opens the error comes as before.
+
 ## 0.8.0 - 2027-01-01
 
 ### Added — A film that starts without subtitles nobody chose (app #756)

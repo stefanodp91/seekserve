@@ -6,6 +6,9 @@ register, roadmap) lives in the app repository, `obsidian-eclipse`, in
 
 ## The state on 2027-01-01 (0.8.0)
 
+**After 0.8.0, in no version yet.** The player alone: one decoder that does not open is no longer told as an error while mpv
+tries the next one (app #766). The app pins this commit. Not seen on a phone yet.
+
 **What changes from 0.7.1.** The player alone: `SsVideoPlayer.startsWithoutSubtitles` (app #756), off as before. Seen on a phone on
 2027-01-01 (Android 13, a test build of the app with `4cf2067`): a film whose default track is Ukrainian starts with none on, one
 chosen by hand is shown, comes back when the film is opened again and stays after a jump. A forced track was not tried there.

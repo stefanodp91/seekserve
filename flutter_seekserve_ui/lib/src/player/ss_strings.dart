@@ -113,6 +113,12 @@ bool ssIsFormatNotReady(String error) =>
     error.contains('recognize file format') ||
     error.contains('Invalid data found');
 
+/// True for one decoder that does not open while mpv goes on to the next
+/// one, the hardware before the software: when a track opens and none is
+/// left, mpv says «Failed to initialize a decoder» too (app #766).
+bool ssIsDecoderAttempt(String error) =>
+    error.contains('Could not open codec');
+
 /// The name of an audio track in the selector: "no audio" is
 /// [SsStrings.audioOff], whatever the file calls it (it used to show as
 /// "Track no", the player's inner id); then [SsStrings.trackName].

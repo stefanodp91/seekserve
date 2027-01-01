@@ -109,4 +109,12 @@ void main() {
     expect(ssIsFormatNotReady('Failed to open http://127.0.0.1/x'), isFalse);
     expect(ssIsFormatNotReady(''), isFalse);
   });
+
+  test('a decoder that does not open is an attempt, not the last word', () {
+    expect(ssIsDecoderAttempt('Could not open codec.'), isTrue);
+    expect(
+      ssIsDecoderAttempt("Failed to initialize a decoder for codec 'hevc'."),
+      isFalse,
+    );
+  });
 }
