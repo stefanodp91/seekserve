@@ -1,6 +1,6 @@
 {
   "name": "seekserve",
-  "version-semver": "0.8.0",
+  "version-semver": "0.8.1",
   "default-features": [
     "tls",
     "sqlite",
