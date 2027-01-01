@@ -1,11 +1,11 @@
-# Adopting SeekServe 0.7.0
+# Adopting SeekServe 0.7.1
 
 **Start with the engine owner.** A Flutter application can own SeekServe through FFI. An Android app can instead keep a native service that already owns it. Both can show the same Flutter controls. A third option is to keep an existing player and consume the local HTTP URL.
 
 [Coming from 0.6.0](#coming-from-060) · [Build a sample](#1-build-the-reference-app) · [Migrate an app](#2-update-your-app) · [Android service](#3-keep-an-android-service) · [Player](#4-display-the-player) · [Startup](#5-make-playback-fast) · [Verify](#6-verify-the-shipped-build) · [iOS](#7-build-for-ios) · [Troubleshooting](#8-troubleshoot-and-roll-back)
 
 > [!IMPORTANT]
-> Use the official Flutter SDK. No custom Dart SDK or Flutter engine is required. The changes live in C++, the Dart packages and the native playback libraries in this repository. The [v0.7.0](https://github.com/stefanodp91/seekserve/tree/v0.7.0) tag is made in `stefanodp91/seekserve`. While `mapo80/seekserve` does not have it, use `https://github.com/stefanodp91/seekserve.git` wherever this guide names the other address. A package version alone cannot select this fork.
+> Use the official Flutter SDK. No custom Dart SDK or Flutter engine is required. The changes live in C++, the Dart packages and the native playback libraries in this repository. The [v0.7.1](https://github.com/stefanodp91/seekserve/tree/v0.7.1) tag is made in `stefanodp91/seekserve`. While `mapo80/seekserve` does not have it, use `https://github.com/stefanodp91/seekserve.git` wherever this guide names the other address. A package version alone cannot select this fork.
 
 | Your app today | Keep | Replace or add |
 |---|---|---|
@@ -45,6 +45,8 @@ Take the engine, the Dart packages and the media packages from the same commit, 
 | Gives its own subtitles back with `initialSubtitle` | An `SsSubtitleExtra` is selected as if tapped, also in a player that starts again by itself. Do not start it a second time. |
 | Uses the player's parts one by one | `SsPlayerUnstick` wants the player's `buffering` in `loads`, and `onStuck` gets the point asked. `SsLoadingCircle.buffering` is a `ValueListenable`; `bufferingNow` and `SsPlayerMotion.goesOnScreen` are gone. |
 
+From 0.7.0 to 0.7.1, one point for who calls the C API: an ID that does not fit in `out_torrent_id` is `SS_ERR_INVALID_ARG` with an empty buffer. Before, it came back cut, with `SS_OK`. Give 65 bytes, enough for any ID.
+
 New and off until asked for: `SsVideoPlayer.controlsBuilder` ([your own controls](#your-own-controls)), `startPaused`, `volume`, `subtitleFileNames`, `SsStrings.trackNameBuilder` for the names of the tracks inside the video, and `ss_get_share_activity` for a share whose device may have stopped reading.
 
 ## 1. Build the reference app
@@ -52,9 +54,9 @@ New and off until asked for: `SsVideoPlayer.controlsBuilder` ([your own controls
 Use **Bash** and a clean checkout. The reference app uses the same local package layout as the plugin example. Start in the parent directory where you want the source and build outputs to live.
 
 ```bash
-git clone --branch v0.7.0 --recurse-submodules https://github.com/mapo80/seekserve.git
+git clone --branch v0.7.1 --recurse-submodules https://github.com/mapo80/seekserve.git
 cd seekserve
-test "$(git rev-parse HEAD)" = "$(git rev-list -n 1 v0.7.0)"
+test "$(git rev-parse HEAD)" = "$(git rev-list -n 1 v0.7.1)"
 ```
 
 | Build input | Reference environment |
@@ -124,7 +126,7 @@ flutter:
 
 ### A Git revision in CI
 
-Use the [complete Git block and pinning command](benchmarks/consumers.md#git-integration). For a manual install, replace all four `FULL_COMMIT_SHA` placeholders with the full 40-character commit printed by `git -C "$SEEKSERVE" rev-list -n 1 v0.7.0`. Keep the tag for cloning. Pub rejected the tag name as a dependency ref because it resolved the relative media dependency to a commit ID and treated the two refs as different sources. The tag object's own hash also differs from the commit ID.
+Use the [complete Git block and pinning command](benchmarks/consumers.md#git-integration). For a manual install, replace all four `FULL_COMMIT_SHA` placeholders with the full 40-character commit printed by `git -C "$SEEKSERVE" rev-list -n 1 v0.7.1`. Keep the tag for cloning. Pub rejected the tag name as a dependency ref because it resolved the relative media dependency to a commit ID and treated the two refs as different sources. The tag object's own hash also differs from the commit ID.
 
 Run `flutter pub get`, verify the same `resolved-ref` for all five packages and commit the **app's** lockfile. Review any existing dependency on hosted `media_kit` in another plugin. An override can hide a source conflict without making the two playback APIs compatible.
 

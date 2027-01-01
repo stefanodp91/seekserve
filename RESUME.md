@@ -4,9 +4,15 @@ Handoff notes for the work branch, `dev` (until 2026-09-25 `chore/resume-build-r
 register, roadmap) lives in the app repository, `obsidian-eclipse`, in
 `docs/wiki/analyses/resume-guide.md`.
 
-## The state on 2026-12-30 (0.7.0)
+## The state on 2027-01-01 (0.7.1)
 
-**What changes from 0.6.0.** The [changelog](CHANGELOG.md) has it all, [what an app has to change](docs/ADOPTION.md#coming-from-060) is short.
+**What changes from 0.7.0.** Four small fixes of the engine ([changelog](CHANGELOG.md)): the token is the parameter with that name
+alone, a body over 1 MB gets its `413` and at most 16 MB more of it are read, the event `error` is always valid JSON, an ID that
+does not fit is an error. The player and libtorrent are those of 0.7.0. Seen on a phone on 2027-01-01 (Android 16, a test build
+of the app with `da059cb`): streaming and downloads through Tor, a film on a simulated TV, a `413` for bodies of 2 and 40 MB with the
+server still answering after them.
+
+**What changed in 0.7.0 from 0.6.0.** The [changelog](CHANGELOG.md) has it all, [what an app has to change](docs/ADOPTION.md#coming-from-060) is short.
 
 - Engine: a piece is read from the file only once it is written there (`WrittenPieces`), one failed write costs its own
   piece alone, the alerts lost to a full queue are asked again, a torrent added again waits for its old files to be deleted;
@@ -16,9 +22,9 @@ register, roadmap) lives in the app repository, `obsidian-eclipse`, in
   the jumps, the menus and the subtitles chosen while a film loads.
 - C API: `ss_get_share_activity`; the keys `request_log_per_minute` and `delete_wait_timeout_ms`.
 
-**Branches and publication.** Work is on `dev`, in `stefanodp91/seekserve` (`origin`). Everything up to `18ccc23` is published,
-and the app pins `18ccc23`. The commit that writes 0.7.0 in `CMakeLists.txt` is the last of the version: once `dev` is pushed,
-`.github/workflows/tag.yml` puts the tag `v0.7.0` on it ("Publishing order" below). `upstream` (`mapo80/seekserve`) had stopped
+**Branches and publication.** Work is on `dev`, in `stefanodp91/seekserve` (`origin`). Everything up to `da059cb` is published,
+and the app pins `da250cf` (0.7.0). The commit that writes 0.7.1 in `CMakeLists.txt` is the last of the version: once `dev` is pushed,
+`.github/workflows/tag.yml` puts the tag `v0.7.1` on it ("Publishing order" below). `upstream` (`mapo80/seekserve`) had stopped
 at 0.6.0 (`354421f`) when it was last fetched, so the tag is in `origin` alone; `main` is not touched.
 
 **To try a change without the network**, from the root of the clone:
@@ -43,20 +49,16 @@ python3 -B tests/test_release_guide.py -v
 | `74883ee` (patch `0019`) | 450, 45, 55, 212, 44 | 446, 45, 55, 207, 44 |
 | `18ccc23` (patch `0020`) | 450, 45, 55, 214, 46 | 446, 45, 55, 209, 46 |
 | 0.7.0, 2026-12-30 (the code of `18ccc23`) | 450, 45, 55, 214, 46 | 446, 45, 55, 209, 46 |
+| 0.7.1, 2027-01-01 (the code of `da059cb`) | 457, 45, 55, 218, 46 | 453, 45, 55, 213, 46 |
 
-- The player: 408 tests and `flutter analyze` clean at 0.7.0. They drive the whole widget with a player that is not mpv
+- The player: 408 tests and `flutter analyze` clean at 0.7.0 and 0.7.1. They drive the whole widget with a player that is not mpv
   (`test/support/fake_video.dart`): that mpv numbers the tracks as they come is known, not tested here.
 - `tsan`: the disk group alone, at `cae6ca7`, with no race. `WrittenPiecesQuotaTest.TheServersStartAgainWhileFilesEnd` shows
   the race of app #686 only there. `slim` and `tsan` were configured with nothing to download (vcpkg's local cache).
 - The new tests of `0019` and `0020` fail without their patch: three times out of three; 20 s with no peer (the wait was 58 s).
 
-**After 0.7.0, not published yet (2026-12-31).** Four small fixes, in the changelog under "Unreleased": the token is the
-parameter with that name alone, a body over 1 MB gets its `413` and at most 16 MB more of it are read, the event `error` is
-always valid JSON, an ID that does not fit is an error. Seven new unit tests and four of integration: 457, 45, 55, 218, 46 in
-`debug`; 453, 45, 55, 213 in `slim`, where the pending write tests were not run.
-
 **To resume.** Read this section and the issues of the app (`repo:seekserve`); `git submodule update extern/libtorrent` after a pull,
-with the old patches taken away first (`git -C extern/libtorrent checkout -- .`). An app that moves to 0.7.0 pins one commit for
+with the old patches taken away first (`git -C extern/libtorrent checkout -- .`). An app that moves to 0.7.1 pins one commit for
 `flutter_seekserve`, `flutter_seekserve_ui` and the three packages of `external/media_kit`, and builds its library again: the
 new number is in files that count as part of it.
 
