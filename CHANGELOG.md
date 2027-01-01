@@ -4,9 +4,9 @@
 
 ### Added — A film that starts without subtitles nobody chose (app #756)
 
-- `SsVideoPlayer.startsWithoutSubtitles`, false as before: by itself mpv turns one on, whatever its language, be it a track of
-  the film or a file with its name beside a `file://` film. True, none is on until somebody chooses it, except the forced
-  ones in the audio's language. The menu then has only the files beside the film that the app lists in `torrentFiles`.
+- `SsVideoPlayer.startsWithoutSubtitles`, false as before: by itself the player turns one on, whatever its language, be it a
+  track of the film or a file with its name beside a `file://` film. True, none is on until somebody chooses it, except a
+  track that the film marks as forced, in the audio's language. The menu then has only the files beside the film that the app lists in `torrentFiles`.
 
 ## 0.7.1 - 2027-01-01
 

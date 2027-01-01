@@ -168,15 +168,16 @@ class SsVideoPlayer extends StatefulWidget {
   final void Function(SsSubtitleChoice choice)? onSubtitleChosen;
 
   /// The subtitle put back each time a player opens the stream, once it
-  /// knows the file's tracks; a track or file no longer there leaves the
-  /// file's default. A host choice is selected as if tapped.
+  /// knows the file's tracks; a track or file no longer there leaves what the
+  /// film starts with ([startsWithoutSubtitles]). A host choice is selected as if tapped.
   final SsSubtitleChoice? initialSubtitle;
 
   /// Whether the film starts with no subtitles when nobody chose any. By itself
-  /// mpv turns one on, whatever its language: a track of the film, or a file
-  /// with its name beside a `file://` film, which then has to be listed in
-  /// [torrentFiles] to be in the menu. The forced ones, for the parts in a
-  /// foreign language, still show when they are in the audio's language (app #756).
+  /// the player turns one on, whatever its language: a track of the film, or a
+  /// file with its name beside a `file://` film, which then has to be listed in
+  /// [torrentFiles] to be in the menu. A track the film marks as forced, for the
+  /// parts in a foreign language, still starts if it is in the audio's language
+  /// (app #756).
   final bool startsWithoutSubtitles;
 
   /// What the app wants to know of the player, for its debug log, and its
