@@ -97,7 +97,8 @@ class SsVideoPlayer extends StatefulWidget {
 
   /// Called with the words of an error the player shows: the stream that
   /// does not answer, or the player's own. Not for the errors it tries
-  /// again by itself ([ssIsFormatNotReady]).
+  /// again by itself ([ssIsFormatNotReady], [ssIsDecoderAttempt]), nor for
+  /// the audio that fails while the video goes on, mute.
   final void Function(String message)? onError;
 
   /// Pauses playback when the app goes to the background, after saying the
@@ -331,6 +332,10 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     widget.onError?.call(message);
   }
 
+  void _gotOver() {
+    if (mounted && _controls.error.value != null) setState(_controls.recovered);
+  }
+
   @override
   void didUpdateWidget(SsVideoPlayer old) {
     super.didUpdateWidget(old);
@@ -461,9 +466,10 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
       positions?.update(position: p);
       // The video moved on after an error: the error was not the end of
       // it (app BUG-279).
-      if (_recovery.moved(p) && mounted && _controls.error.value != null) {
-        setState(_controls.recovered);
-      }
+      if (_recovery.moved(p)) _gotOver();
+    });
+    player.stream.videoParams.listen((params) {
+      if (current() && (params.dw ?? 0) > 0 && _recovery.pictured()) _gotOver();
     });
     timeline.durations.listen((d) => positions?.update(duration: d));
     player.stream.completed.listen((completed) {
@@ -481,9 +487,20 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
         });
         return;
       }
-      if (ssIsDecoderAttempt(err)) return;
+      if (ssIsDecoderAttempt(err) || ssIsTrackError(err)) return;
       _recovery.failed();
       _fail(widget.strings.playerError(err));
+    });
+    player.stream.log.listen((log) {
+      if (!current() || reopens.superseded) return;
+      if (ssIsVideoLost(log)) {
+        _recovery.videoLost();
+      } else if (ssIsNothingToPlay(log)) {
+        _recovery.failed();
+      } else {
+        return;
+      }
+      _fail(widget.strings.playerError(log.text));
     });
     player.stream.width.listen((w) {
       if (w != null && w > 0 && _noVideoFrames && current()) {

@@ -3,9 +3,12 @@
 ///
 /// The first point said after the error is where the video stands, the
 /// point a player opens at included: only a later point past it says that
-/// the video goes.
+/// the video goes. A video that no decoder opens is different: the audio
+/// alone moves the film on, and only a picture takes the error away (app
+/// #767).
 class SsPlayerRecovery {
   bool _failed = false;
+  bool _videoLost = false;
   Duration? _from;
 
   /// The player told an error.
@@ -14,10 +17,23 @@ class SsPlayerRecovery {
     _from = null;
   }
 
+  /// The player has no decoder for the video.
+  void videoLost() {
+    failed();
+    _videoLost = true;
+  }
+
+  /// A decoder gave a picture: whether this says the video is back, once.
+  bool pictured() {
+    if (!_videoLost) return false;
+    _videoLost = _failed = false;
+    return true;
+  }
+
   /// The player is at [position]: whether this says the video got over the
   /// error, once.
   bool moved(Duration position) {
-    if (!_failed) return false;
+    if (!_failed || _videoLost) return false;
     final from = _from;
     // A jump back stands the video at a new point.
     if (from == null || position <= from) {

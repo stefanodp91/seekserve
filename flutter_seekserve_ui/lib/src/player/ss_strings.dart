@@ -1,3 +1,5 @@
+import 'package:media_kit/media_kit.dart';
+
 /// How a track inside the video is called, and what stands under it.
 typedef SsTrackName = ({String label, String? note});
 
@@ -118,6 +120,26 @@ bool ssIsFormatNotReady(String error) =>
 /// left, mpv says «Failed to initialize a decoder» too (app #766).
 bool ssIsDecoderAttempt(String error) =>
     error.contains('Could not open codec');
+
+const _noDecoder = 'Failed to initialize a decoder';
+
+/// True for the errors of one track, the video or the audio. Without a
+/// decoder the text does not say which of the two: [ssIsVideoLost] tells
+/// from the log the one that matters (app #767).
+bool ssIsTrackError(String error) =>
+    error.contains(_noDecoder) || error.contains('Error decoding audio');
+
+/// True when no decoder opens for the video: mpv turns it off, and goes on
+/// with the audio alone. Without the audio the film goes on too, mute, and
+/// that is not told here.
+bool ssIsVideoLost(PlayerLog log) =>
+    log.level == 'error' && log.prefix == 'vd' && log.text.contains(_noDecoder);
+
+/// True when mpv stops because no track of the file can be played, such as
+/// one of audio alone that no decoder opens. Only the log says it: it is
+/// `fatal`, and media_kit makes an error of the level `error` alone.
+bool ssIsNothingToPlay(PlayerLog log) =>
+    log.level == 'fatal' && log.text.contains('No video or audio streams');
 
 /// The name of an audio track in the selector: "no audio" is
 /// [SsStrings.audioOff], whatever the file calls it (it used to show as

@@ -45,6 +45,29 @@ void main() {
     expect(recovery.moved(const Duration(seconds: 6)), isTrue);
   });
 
+  test('a video no decoder opens is not back because the film moves on: the '
+      'audio alone moves it (app #767)', () {
+    final recovery = SsPlayerRecovery()..videoLost();
+    for (var second = 0; second < 5; second++) {
+      expect(recovery.moved(Duration(seconds: second)), isFalse);
+    }
+    // Nor does another error that the film gets over take it away.
+    recovery.failed();
+    expect(recovery.moved(const Duration(seconds: 6)), isFalse);
+    expect(recovery.moved(const Duration(seconds: 7)), isFalse);
+
+    expect(recovery.pictured(), isTrue);
+    expect(recovery.pictured(), isFalse);
+    expect(recovery.moved(const Duration(seconds: 8)), isFalse);
+  });
+
+  test('a picture says nothing of any other error', () {
+    final recovery = SsPlayerRecovery()..failed();
+    expect(recovery.pictured(), isFalse);
+    recovery.moved(Duration.zero);
+    expect(recovery.moved(const Duration(seconds: 1)), isTrue);
+  });
+
   test('a jump back after the error stands the video at the new point', () {
     final recovery = SsPlayerRecovery()..failed();
     expect(recovery.moved(const Duration(seconds: 100)), isFalse);

@@ -1,5 +1,6 @@
 import 'package:flutter_seekserve_ui/flutter_seekserve_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:media_kit/media_kit.dart';
 
 /// The words of the player (app WORK-29, wave P2): an app gives its own, in
 /// its language; without them the player says what it always said.
@@ -108,6 +109,22 @@ void main() {
     );
     expect(ssIsFormatNotReady('Failed to open http://127.0.0.1/x'), isFalse);
     expect(ssIsFormatNotReady(''), isFalse);
+  });
+
+  test('the video is lost when no decoder opens for it, not for the audio', () {
+    PlayerLog log(String prefix, String text, {String level = 'error'}) =>
+        PlayerLog(prefix: prefix, level: level, text: text);
+    const none = "Failed to initialize a decoder for codec 'hevc'.";
+    expect(ssIsVideoLost(log('vd', none)), isTrue);
+    expect(ssIsVideoLost(log('ad', none)), isFalse);
+    expect(ssIsVideoLost(log('vd', none, level: 'v')), isFalse);
+    expect(ssIsVideoLost(log('vd', 'Could not open codec.')), isFalse);
+    const nothing = 'No video or audio streams selected.';
+    expect(ssIsNothingToPlay(log('cplayer', nothing, level: 'fatal')), isTrue);
+    expect(ssIsNothingToPlay(log('cplayer', 'Exiting', level: 'fatal')), isFalse);
+    expect(ssIsTrackError(none), isTrue);
+    expect(ssIsTrackError('Error decoding audio.'), isTrue);
+    expect(ssIsTrackError('Failed to open http://127.0.0.1/x'), isFalse);
   });
 
   test('a decoder that does not open is an attempt, not the last word', () {

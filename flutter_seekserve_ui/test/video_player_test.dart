@@ -805,27 +805,105 @@ void main() {
   });
 
   group('a decoder that does not open', () {
+    const attempt = 'Could not open codec.';
+    const noVideo = "Failed to initialize a decoder for codec 'hevc'.";
+    const noAudio = "Failed to initialize a decoder for codec 'eac3'.";
+    late List<String> told;
+
+    setUp(() => told = []);
+
+    Future<void> moves(WidgetTester tester) async {
+      for (final second in [1, 2, 3]) {
+        mpv().saysPosition(Duration(minutes: 1, seconds: second));
+        await tester.pump();
+      }
+    }
+
     testWidgets('is no error while mpv has another to try', (tester) async {
-      final told = <String>[];
       await show(tester, onError: told.add);
-      mpv().saysError('Could not open codec.');
+      mpv().saysDecoderError('vd', attempt);
       await tester.pump();
       expect(controls.error.value, isNull);
       expect(told, isEmpty);
       await leave(tester);
     });
 
-    testWidgets('is one when it was the last', (tester) async {
-      const last = "Failed to initialize a decoder for codec 'hevc'.";
-      final told = <String>[];
+    testWidgets('is one when it was the last of the video', (tester) async {
       await show(tester, onError: told.add);
-      mpv().saysError('Could not open codec.');
-      mpv().saysError(last);
+      mpv().saysDecoderError('vd', attempt);
+      mpv().saysDecoderError('vd', noVideo);
       await tester.pump();
-      expect(controls.error.value, last);
-      expect(told, [last]);
+      expect(controls.error.value, noVideo);
+      expect(told, [noVideo]);
       await leave(tester);
     });
+
+    testWidgets('leaves the error while the audio alone goes on (app #767)', (tester) async {
+      await show(tester);
+      await loads(tester);
+      mpv().saysDecoderError('vd', noVideo);
+      await moves(tester);
+      expect(controls.error.value, noVideo);
+      await leave(tester);
+    });
+
+    testWidgets('until a picture comes, when the stream opens again', (tester) async {
+      await show(tester);
+      await loads(tester);
+      mpv().saysDecoderError('vd', noVideo);
+      await moves(tester);
+      await jump(tester, const Duration(minutes: 30));
+      await loads(tester, at: const Duration(minutes: 30));
+      expect(controls.error.value, noVideo);
+      mpv().saysPicture();
+      await tester.pump();
+      expect(controls.error.value, isNull);
+      await leave(tester);
+    });
+
+    testWidgets('of the audio is no error of the video (app #767)', (tester) async {
+      await show(tester, onError: told.add);
+      mpv().saysDecoderError('ad', attempt);
+      mpv().saysDecoderError('ad', noAudio);
+      await tester.pump();
+      expect(controls.error.value, isNull);
+      expect(told, isEmpty);
+      await leave(tester);
+    });
+
+    testWidgets('of the audio is one when the file has nothing else', (tester) async {
+      await show(tester, onError: told.add);
+      mpv().saysDecoderError('ad', noAudio);
+      mpv().saysNothingToPlay();
+      await tester.pump();
+      expect(controls.error.value, 'No video or audio streams selected.');
+      expect(told, hasLength(1));
+      await leave(tester);
+    });
+  });
+
+  testWidgets('a piece of the audio that is broken is no error of the video (app #767)', (tester) async {
+    final told = <String>[];
+    await show(tester, onError: told.add);
+    mpv().saysDecoderError('ad', 'Error decoding audio.');
+    await tester.pump();
+    expect(controls.error.value, isNull);
+    expect(told, isEmpty);
+    await leave(tester);
+  });
+
+  testWidgets('any other error goes once the film moves on', (tester) async {
+    await show(tester);
+    await loads(tester);
+    mpv().saysError('tcp: Connection reset');
+    await tester.pump();
+    expect(controls.error.value, 'tcp: Connection reset');
+    for (final second in [1, 2, 3]) {
+      mpv().saysPosition(Duration(minutes: 1, seconds: second));
+      await tester.pump();
+    }
+    expect(controls.error.value, isNull);
+    await leave(tester);
   });
 
   testWidgets('another address says nothing of the film before', (tester) async {

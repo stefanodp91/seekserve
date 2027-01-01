@@ -70,6 +70,7 @@ class FakeMpv extends Fake implements NativePlayer {
     _said.positionController.add(Duration.zero);
     _said.trackController.add(state.track);
     _said.tracksController.add(state.tracks);
+    _said.videoParamsController.add(const VideoParams());
     await Future<void>.delayed(opening);
     saysPlaying(play);
     saysBuffering(true);
@@ -116,6 +117,30 @@ class FakeMpv extends Fake implements NativePlayer {
   }
 
   void saysError(String error) => _said.errorController.add(error);
+
+  /// An error of the decoder of a track, in the log and among the errors, as
+  /// media_kit tells it: [prefix] is `vd` for the video, `ad` for the audio.
+  void saysDecoderError(String prefix, String error) {
+    _said.logController.add(PlayerLog(prefix: prefix, level: 'error', text: error));
+    saysError(error);
+  }
+
+  /// The file has nothing mpv can play: in the log alone, as media_kit makes
+  /// an error only of the level `error`.
+  void saysNothingToPlay() => _said.logController.add(const PlayerLog(
+        prefix: 'cplayer',
+        level: 'fatal',
+        text: 'No video or audio streams selected.',
+      ));
+
+  /// The decoder gave a picture.
+  void saysPicture() => _said.videoParamsController.add(const VideoParams(dw: 1920, dh: 1080));
+
+  /// The film is at [position].
+  void saysPosition(Duration position) {
+    state = state.copyWith(position: position);
+    _said.positionController.add(position);
+  }
 
   Future<void> says(String property, String value) async => _observers[property]?.call(value);
 

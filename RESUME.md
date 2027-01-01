@@ -6,6 +6,9 @@ register, roadmap) lives in the app repository, `obsidian-eclipse`, in
 
 ## The state on 2027-01-01 (0.8.1)
 
+**After 0.8.1, in no version yet.** The player alone: the error of a video that no decoder opens stays while the audio goes on,
+and what fails in the audio alone is no error of the player (app #767). Not seen on a phone yet.
+
 **What changes from 0.8.0.** The player alone: one decoder that does not open is no longer told as an error while mpv
 tries the next one (app #766). Not seen on a phone yet.
 
@@ -29,9 +32,9 @@ server still answering after them.
   the jumps, the menus and the subtitles chosen while a film loads.
 - C API: `ss_get_share_activity`; the keys `request_log_per_minute` and `delete_wait_timeout_ms`.
 
-**Branches and publication.** Work is on `dev`, in `stefanodp91/seekserve` (`origin`). Everything up to `06312ba` (0.7.1) is published,
-0.8.0 and 0.8.1 are not yet. The commit that writes 0.8.1 in `CMakeLists.txt` is the last of the version: once `dev` is pushed,
-`.github/workflows/tag.yml` puts the tag `v0.8.1` on it ("Publishing order" below). `upstream` (`mapo80/seekserve`) had stopped
+**Branches and publication.** Work is on `dev`, in `stefanodp91/seekserve` (`origin`). Everything up to `1a6113d` (0.8.1) is published.
+The commit that writes a new number in `CMakeLists.txt` is the last of its version: once `dev` is pushed,
+`.github/workflows/tag.yml` puts the tag on it ("Publishing order" below). `upstream` (`mapo80/seekserve`) had stopped
 at 0.6.0 (`354421f`) when it was last fetched, so the tag is in `origin` alone; `main` is not touched.
 
 **To try a change without the network**, from the root of the clone:
