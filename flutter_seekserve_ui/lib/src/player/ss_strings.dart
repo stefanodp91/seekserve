@@ -129,9 +129,9 @@ const _noDecoder = 'Failed to initialize a decoder';
 bool ssIsTrackError(String error) =>
     error.contains(_noDecoder) || error.contains('Error decoding audio');
 
-/// True when no decoder opens for the video: mpv turns it off, and goes on
-/// with the audio alone. Without the audio the film goes on too, mute, and
-/// that is not told here.
+/// True when no decoder opens for the video. As the film opens mpv then
+/// stops; with the audio already playing it goes on with that alone. A film
+/// that loses the audio goes on too, mute, and that is not told here.
 bool ssIsVideoLost(PlayerLog log) =>
     log.level == 'error' && log.prefix == 'vd' && log.text.contains(_noDecoder);
 

@@ -4,8 +4,8 @@
 /// The first point said after the error is where the video stands, the
 /// point a player opens at included: only a later point past it says that
 /// the video goes. A video that no decoder opens is different: the audio
-/// alone moves the film on, and only a picture takes the error away (app
-/// #767).
+/// that was already playing moves the film on, and only a picture takes the
+/// error away (app #767).
 class SsPlayerRecovery {
   bool _failed = false;
   bool _videoLost = false;

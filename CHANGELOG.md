@@ -4,8 +4,9 @@
 
 ### Fixed
 
-- The error of a video that no decoder opens stays while the audio goes on alone; before, it went as soon as the film moved,
-  over a black screen. It goes when a picture comes, as when the stream is opened again (app #767).
+- The error of a video that no decoder opens stays also when it comes with the film already playing, and the audio goes on
+  alone; before, it went as soon as the film moved, over a black screen. It goes when a picture comes, as when the stream is
+  opened again. When the film opens without a decoder mpv stops, and the error stayed already (app #767).
 - What fails in the audio alone, a decoder that does not open or a broken piece of it, is no longer told as an error of the
   player: a film that loses its audio goes on, mute, and `SsPlayerControls.error` and `onError` say nothing of it. A file with
   nothing else to play is an error as before (app #767).

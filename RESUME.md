@@ -7,7 +7,9 @@ register, roadmap) lives in the app repository, `obsidian-eclipse`, in
 ## The state on 2027-01-01 (0.8.1)
 
 **After 0.8.1, in no version yet.** The player alone: the error of a video that no decoder opens stays while the audio goes on,
-and what fails in the audio alone is no error of the player (app #767). Not seen on a phone yet.
+and what fails in the audio alone is no error of the player (app #767). Seen on 2027-01-01 with files made for it, TrueHD and a
+broken AAC beside H.264, on a phone (Android 16) and an emulator: the error the 0.8.1 showed is gone. A video lost halfway
+was not: at the opening mpv stops the film instead.
 
 **What changes from 0.8.0.** The player alone: one decoder that does not open is no longer told as an error while mpv
 tries the next one (app #766). Not seen on a phone yet.
