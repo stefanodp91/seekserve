@@ -4,15 +4,16 @@ Handoff notes for the work branch, `dev` (until 2026-09-25 `chore/resume-build-r
 register, roadmap) lives in the app repository, `obsidian-eclipse`, in
 `docs/wiki/analyses/resume-guide.md`.
 
-## The state on 2027-01-01 (0.8.1)
+## The state on 2027-01-01 (0.8.2)
 
-**After 0.8.1, in no version yet.** The player alone: the error of a video that no decoder opens stays while the audio goes on,
+**What changes from 0.8.1.** The player alone: the error of a video that no decoder opens stays while the audio goes on,
 and what fails in the audio alone is no error of the player (app #767). Seen on 2027-01-01 with files made for it, TrueHD and a
 broken AAC beside H.264, on a phone (Android 16) and an emulator: the error the 0.8.1 showed is gone. A video lost halfway
 was not: at the opening mpv stops the film instead.
 
-**What changes from 0.8.0.** The player alone: one decoder that does not open is no longer told as an error while mpv
-tries the next one (app #766). Not seen on a phone yet.
+**What changed in 0.8.1 from 0.8.0.** The player alone: one decoder that does not open is no longer told as an error while mpv
+tries the next one (app #766). Seen on a phone on 2027-01-01 (Android 16): a 10-bit HEVC film on a slow stream, 17 seconds from
+the hardware decoder that fails to the first picture, with no error on the screen.
 
 **What changed in 0.8.0 from 0.7.1.** The player alone: `SsVideoPlayer.startsWithoutSubtitles` (app #756), off as before. Seen on a phone on
 2027-01-01 (Android 13, a test build of the app with `4cf2067`): a film whose default track is Ukrainian starts with none on, one
@@ -34,8 +35,8 @@ server still answering after them.
   the jumps, the menus and the subtitles chosen while a film loads.
 - C API: `ss_get_share_activity`; the keys `request_log_per_minute` and `delete_wait_timeout_ms`.
 
-**Branches and publication.** Work is on `dev`, in `stefanodp91/seekserve` (`origin`). Everything up to `1a6113d` (0.8.1) is published.
-The commit that writes a new number in `CMakeLists.txt` is the last of its version: once `dev` is pushed,
+**Branches and publication.** Work is on `dev`, in `stefanodp91/seekserve` (`origin`). Everything up to `1a6113d` (0.8.1) is published,
+0.8.2 is not yet. The commit that writes a new number in `CMakeLists.txt` is the last of its version: once `dev` is pushed,
 `.github/workflows/tag.yml` puts the tag on it ("Publishing order" below). `upstream` (`mapo80/seekserve`) had stopped
 at 0.6.0 (`354421f`) when it was last fetched, so the tag is in `origin` alone; `main` is not touched.
 
@@ -63,15 +64,15 @@ python3 -B tests/test_release_guide.py -v
 | 0.7.0, 2026-12-30 (the code of `18ccc23`) | 450, 45, 55, 214, 46 | 446, 45, 55, 209, 46 |
 | 0.7.1, 2027-01-01 (the code of `da059cb`) | 457, 45, 55, 218, 46 | 453, 45, 55, 213, 46 |
 
-- 0.8.0 and 0.8.1 change no native code: the figures are those of 0.7.1.
-- The player: 414 tests and `flutter analyze` clean at 0.8.1 (411 at 0.8.0, 408 at 0.7.0 and 0.7.1). They drive the whole widget with a player that is not mpv
+- 0.8.0, 0.8.1 and 0.8.2 change no native code: the figures are those of 0.7.1.
+- The player: 423 tests and `flutter analyze` clean at 0.8.2 (414 at 0.8.1, 411 at 0.8.0, 408 at 0.7.0 and 0.7.1). They drive the whole widget with a player that is not mpv
   (`test/support/fake_video.dart`): that mpv numbers the tracks as they come is known, not tested here.
 - `tsan`: the disk group alone, at `cae6ca7`, with no race. `WrittenPiecesQuotaTest.TheServersStartAgainWhileFilesEnd` shows
   the race of app #686 only there. `slim` and `tsan` were configured with nothing to download (vcpkg's local cache).
 - The new tests of `0019` and `0020` fail without their patch: three times out of three; 20 s with no peer (the wait was 58 s).
 
 **To resume.** Read this section and the issues of the app (`repo:seekserve`); `git submodule update extern/libtorrent` after a pull,
-with the old patches taken away first (`git -C extern/libtorrent checkout -- .`). An app that moves to 0.8.1 pins one commit for
+with the old patches taken away first (`git -C extern/libtorrent checkout -- .`). An app that moves to 0.8.2 pins one commit for
 `flutter_seekserve`, `flutter_seekserve_ui` and the three packages of `external/media_kit`, and builds its library again: the
 new number is in files that count as part of it.
 

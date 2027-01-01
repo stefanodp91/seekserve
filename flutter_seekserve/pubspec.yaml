@@ -1,6 +1,6 @@
 name: flutter_seekserve
 description: "Flutter FFI plugin for SeekServe torrent streaming SDK."
-version: 0.8.1
+version: 0.8.2
 homepage: https://github.com/mapo80/seekserve
 
 environment:

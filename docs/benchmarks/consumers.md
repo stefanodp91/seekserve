@@ -8,12 +8,12 @@ version numbers matched.
 
 ## Git integration
 
-For **v0.8.1**, replace all four `FULL_COMMIT_SHA` placeholders with the
+For **v0.8.2**, replace all four `FULL_COMMIT_SHA` placeholders with the
 same 40-character commit ID. A tag name in `ref` can cause Pub to reject
 the app's direct and transitive dependencies. The release commit must be
 available on the remote, including the native build scripts and patches.
 
-The `v0.8.1` tag is made in `https://github.com/stefanodp91/seekserve.git`.
+The `v0.8.2` tag is made in `https://github.com/stefanodp91/seekserve.git`.
 While `mapo80/seekserve` does not have it, use that address in the four
 entries and in the command below.
 
@@ -51,7 +51,7 @@ dependencies:
 Run this once from the app directory. It reads the commit behind the
 annotated release tag, replaces the four placeholders and runs Pub.
 If you already have the tagged checkout, you can get the same ID with
-`git -C "$SEEKSERVE" rev-list -n 1 v0.8.1`.
+`git -C "$SEEKSERVE" rev-list -n 1 v0.8.2`.
 
 ```bash
 python3 - <<'PY'
@@ -61,7 +61,7 @@ import subprocess
 
 url = "https://github.com/mapo80/seekserve.git"
 commit = subprocess.check_output(
-    ["git", "ls-remote", "--exit-code", url, "refs/tags/v0.8.1^{}"],
+    ["git", "ls-remote", "--exit-code", url, "refs/tags/v0.8.2^{}"],
     text=True,
 ).split()[0]
 file = Path("pubspec.yaml")
