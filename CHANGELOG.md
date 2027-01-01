@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 - 2027-01-01
 
 ### Added — A film that starts without subtitles nobody chose (app #756)
 
