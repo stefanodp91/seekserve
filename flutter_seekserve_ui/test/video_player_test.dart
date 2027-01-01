@@ -44,7 +44,7 @@ void main() {
     TextScaler textScaler = TextScaler.noScaling,
     String? fontFamily,
     bool startPaused = false,
-    bool loadsSubtitlesBeside = true,
+    bool startsWithoutSubtitles = false,
     void Function(Duration position, Duration duration)? onPosition,
     void Function(SsSubtitleChoice choice)? onChosen,
     void Function(int fileIndex)? onFileRequested,
@@ -66,7 +66,7 @@ void main() {
               torrentFiles: files,
               pauseInBackground: true,
               startPaused: startPaused,
-              loadsSubtitlesBeside: loadsSubtitlesBeside,
+              startsWithoutSubtitles: startsWithoutSubtitles,
               onPosition: onPosition,
               onSubtitleChosen: onChosen,
               onFileSelectRequested: onFileRequested,
@@ -203,26 +203,26 @@ void main() {
     });
   });
 
-  group('the subtitles beside a film of the phone', () {
+  group('the subtitles nobody chose', () {
     testWidgets('are left to mpv', (tester) async {
       await show(tester, url: _phoneFilm);
       await tester.pump(FakeMpv.opening);
 
-      expect(mpv().openedWith.single, isNot(contains('sub-auto')));
+      expect(mpv().openedWith.single, isEmpty);
     });
 
-    testWidgets('are not loaded, and so not shown, when the app lists them itself', (tester) async {
-      await show(tester, url: _phoneFilm, loadsSubtitlesBeside: false);
+    testWidgets('mpv turns none on, in the film or beside it, for an app that wants none', (tester) async {
+      await show(tester, url: _phoneFilm, startsWithoutSubtitles: true);
       await tester.pump(FakeMpv.opening);
 
-      expect(mpv().openedWith.single, containsPair('sub-auto', 'no'));
+      expect(mpv().openedWith.single, {'sub-auto': 'no', 'subs-fallback': 'no'});
     });
 
     testWidgets('a stream still waits as long as it takes', (tester) async {
-      await show(tester, loadsSubtitlesBeside: false);
+      await show(tester, startsWithoutSubtitles: true);
       await tester.pump(FakeMpv.opening);
 
-      expect(mpv().openedWith.single, {'network-timeout': '0', 'sub-auto': 'no'});
+      expect(mpv().openedWith.single, {'network-timeout': '0', 'sub-auto': 'no', 'subs-fallback': 'no'});
     });
   });
 

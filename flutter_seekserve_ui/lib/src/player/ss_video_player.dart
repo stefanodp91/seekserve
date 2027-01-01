@@ -172,10 +172,12 @@ class SsVideoPlayer extends StatefulWidget {
   /// file's default. A host choice is selected as if tapped.
   final SsSubtitleChoice? initialSubtitle;
 
-  /// Whether mpv loads by itself the subtitle files with the film's name
-  /// beside a film of the phone (`file://`). It turns one on, whatever its
-  /// language: false for an app that lists them in [torrentFiles] (app #756).
-  final bool loadsSubtitlesBeside;
+  /// Whether the film starts with no subtitles when nobody chose any. By itself
+  /// mpv turns one on, whatever its language: a track of the film, or a file
+  /// with its name beside a `file://` film, which then has to be listed in
+  /// [torrentFiles] to be in the menu. The forced ones, for the parts in a
+  /// foreign language, still show when they are in the audio's language (app #756).
+  final bool startsWithoutSubtitles;
 
   /// What the app wants to know of the player, for its debug log, and its
   /// choice of decoder; null, the default, for a player as before (app
@@ -223,7 +225,7 @@ class SsVideoPlayer extends StatefulWidget {
     this.onError,
     this.pauseInBackground = false,
     this.startPaused = false,
-    this.loadsSubtitlesBeside = true,
+    this.startsWithoutSubtitles = false,
     this.strings = const SsStrings(),
     this.showStreamUrl = true,
     this.topBarActions = const [],
@@ -584,7 +586,10 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
         if (ssIsLoopback(Uri.tryParse(url))) {
           await platform.setProperty('network-timeout', _localNetworkTimeoutSeconds);
         }
-        if (!widget.loadsSubtitlesBeside) await platform.setProperty('sub-auto', 'no');
+        if (widget.startsWithoutSubtitles) {
+          await platform.setProperty('sub-auto', 'no');
+          await platform.setProperty('subs-fallback', 'no');
+        }
       } on AssertionError {
         // The player was disposed meanwhile: the check below stops here.
       }
