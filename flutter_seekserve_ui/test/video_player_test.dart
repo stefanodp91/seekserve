@@ -1004,6 +1004,100 @@ void main() {
     });
   }
 
+  group('a server that refuses the connection (app #770)', () {
+    // ffmpeg's words, with the server and not the file.
+    String refusedBy(String server) => 'tcp: Connection to tcp://$server failed: Connection refused';
+    late List<String> told;
+
+    setUp(() => told = []);
+
+    Future<void> choosesAWebSubtitle(WidgetTester tester) async {
+      SsSubtitleHost? host;
+      await show(tester, onError: told.add, onHost: (given) => host = given ?? host);
+      await loads(tester);
+      unawaited(host!.showFile('http://192.0.2.7:8080/Film.it.srt'));
+      await tester.pump(FakeMpv.opening);
+    }
+
+    testWidgets('is no error of the film when it has only the subtitle', (tester) async {
+      await choosesAWebSubtitle(tester);
+      mpv().saysError(refusedBy('192.0.2.7:8080'));
+      await tester.pump();
+      expect(controls.error.value, isNull);
+      expect(told, isEmpty);
+      await leave(tester);
+    });
+
+    testWidgets('is one when it is the film\'s', (tester) async {
+      await choosesAWebSubtitle(tester);
+      mpv().saysError(refusedBy('127.0.0.1:1'));
+      await tester.pump();
+      expect(told, [refusedBy('127.0.0.1:1')]);
+      await leave(tester);
+    });
+  });
+
+  group('a file of audio alone that stops says so (app #770)', () {
+    const noDecoder = "Failed to initialize a decoder for codec 'truehd'.";
+    const noConversion = 'Cannot convert decoder/filter output to any format supported by the output.';
+    late List<String> told;
+
+    setUp(() => told = []);
+
+    Future<void> loadsTheAudioAlone(WidgetTester tester) async {
+      await show(tester, onError: told.add);
+      mpv().loads(audio: _audio, video: const []);
+      await tester.pump(FakeMpv.opening);
+    }
+
+    testWidgets('when no decoder opens for the track chosen', (tester) async {
+      await loadsTheAudioAlone(tester);
+      mpv().saysDecoderError('ad', 'Could not open codec.');
+      mpv().saysDecoderError('ad', noDecoder);
+      await tester.pump();
+      expect(controls.error.value, noDecoder);
+      expect(told, [noDecoder]);
+      await leave(tester);
+    });
+
+    testWidgets('when its sound cannot be converted', (tester) async {
+      await loadsTheAudioAlone(tester);
+      mpv().saysFatal(noConversion, prefix: 'af');
+      await tester.pump();
+      expect(controls.error.value, noConversion);
+      expect(told, [noConversion]);
+      await leave(tester);
+    });
+
+    testWidgets('but a film goes on without that sound', (tester) async {
+      await show(tester, onError: told.add);
+      await loads(tester);
+      mpv().saysDecoderError('ad', noDecoder);
+      mpv().saysFatal(noConversion, prefix: 'af');
+      await tester.pump();
+      expect(controls.error.value, isNull);
+      expect(told, isEmpty);
+      await leave(tester);
+    });
+  });
+
+  // mpv goes on to the next decoder after each of these.
+  for (final attempt in const [
+    'Could not copy back hardware decoded frame.',
+    'Could not set codec parameters.',
+  ]) {
+    testWidgets('an attempt of the video decoder is no error (app #770): $attempt', (tester) async {
+      final told = <String>[];
+      await show(tester, onError: told.add);
+      await loads(tester);
+      mpv().saysDecoderError('vd', attempt);
+      await tester.pump();
+      expect(controls.error.value, isNull);
+      expect(told, isEmpty);
+      await leave(tester);
+    });
+  }
+
   testWidgets('any other error goes once the film moves on', (tester) async {
     await show(tester);
     await loads(tester);

@@ -132,8 +132,8 @@ class FakeMpv extends Fake implements NativePlayer {
 
   /// What stops a part of mpv for good: in the log alone, as media_kit makes
   /// an error only of the level `error`.
-  void saysFatal(String text) =>
-      _said.logController.add(PlayerLog(prefix: 'cplayer', level: 'fatal', text: text));
+  void saysFatal(String text, {String prefix = 'cplayer'}) =>
+      _said.logController.add(PlayerLog(prefix: prefix, level: 'fatal', text: text));
 
   /// The decoder gave a picture.
   void saysPicture() => _said.videoParamsController.add(const VideoParams(dw: 1920, dh: 1080));
