@@ -108,6 +108,13 @@ class FakeMpv extends Fake implements NativePlayer {
     saysBuffering(false);
   }
 
+  /// mpv gives the file up: it lets its tracks go, and is not at the end.
+  void stops() {
+    state = state.copyWith(tracks: const Tracks(), track: const Track());
+    _said.tracksController.add(state.tracks);
+    _said.trackController.add(state.track);
+  }
+
   void saysPlaying(bool playing) {
     state = state.copyWith(playing: playing);
     _said.playingController.add(playing);

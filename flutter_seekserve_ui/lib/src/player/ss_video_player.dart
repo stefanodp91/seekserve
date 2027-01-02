@@ -22,6 +22,7 @@ import 'ss_player_timeline.dart';
 import 'ss_player_tracks.dart';
 import 'ss_reopen_memory.dart';
 import 'ss_reopen_queue.dart';
+import 'ss_sound_over.dart';
 import 'ss_position_reporter.dart';
 import 'ss_strings.dart';
 import 'ss_subtitle_choice.dart';
@@ -276,9 +277,9 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
   final _localSubtitleScale = ValueNotifier<double>(1);
   StreamSubscription<Tracks>? _tracks;
 
-  /// Whether the file of [_player] has a video. Not read from the player: at
-  /// the end of the film media_kit forgets its tracks.
-  bool _hasVideo = false;
+  /// Whether the file of [_player] has a video, and the audio lost without
+  /// one.
+  SsSoundOver _sound = SsSoundOver();
   SsSubtitlePutBack? _putBack;
 
   /// The subtitle tracks from a file, as told to the host.
@@ -344,8 +345,14 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
       ssIsDecoderAttempt(error) ||
       ssIsTrackError(error) ||
       ssIsOutsideFileError(error) ||
-      chosen.isOfAFile(error) ||
-      (ssIsSoundLost(error) && _hasVideo);
+      chosen.isOfAFile(error, film: widget.streamUrl) ||
+      (ssIsSoundLost(error) && _sound.hasVideo);
+
+  void _tellSoundOver(String? error) {
+    if (error == null) return;
+    _recovery.failed();
+    _fail(widget.strings.playerError(error));
+  }
 
   void _gotOver() {
     if (mounted && _controls.error.value != null) setState(_controls.recovered);
@@ -456,9 +463,9 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     // a moment (app BUG-828).
     _tracks = player.stream.tracks.listen((tracks) {
       if (!current() || reopens.superseded) return;
+      _tellSoundOver(_sound.listed(tracks));
       final subtitles = ssSubtitleTracksToTell(tracks, files: _subtitleFiles);
       if (subtitles == null) return;
-      _hasVideo = ssHasVideo(tracks);
       widget.onSubtitleTracks?.call(subtitles);
       widget.onAudioTracks?.call(ssAudioTrackInfos(tracks.audio));
       putBack.loaded();
@@ -504,14 +511,16 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
         return;
       }
       if (_isBesideTheVideo(err, chosen)) return;
+      if (ssIsSoundLost(err) && !_sound.tells()) return;
       _recovery.failed();
       _fail(widget.strings.playerError(err));
     });
     player.stream.log.listen((log) {
       if (!current() || reopens.superseded) return;
+      _tellSoundOver(_sound.heard(log));
       if (ssIsVideoLost(log)) {
         _recovery.videoLost();
-      } else if (ssIsNothingToPlay(log)) {
+      } else if (ssIsNothingToPlay(log) && _sound.tells()) {
         _recovery.failed();
       } else {
         return;
@@ -593,7 +602,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     _unstick = null;
     unawaited(_tracks?.cancel());
     _tracks = null;
-    _hasVideo = false;
+    _sound = SsSoundOver();
     _putBack = null;
     _chosen = null;
     _opened = false;
@@ -671,6 +680,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
       () {
         _unstick?.reopened();
         chosen.opens();
+        _sound.opens();
         return player.open(Media(widget.streamUrl, start: target), play: keeps.play);
       },
       chosen.putBack,

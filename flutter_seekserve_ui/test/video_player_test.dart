@@ -1028,6 +1028,19 @@ void main() {
       await leave(tester);
     });
 
+    testWidgets('is none either when the server has no address', (tester) async {
+      const unknown = 'tcp: Failed to resolve hostname subtitles.example: nodename nor servname provided';
+      SsSubtitleHost? host;
+      await show(tester, onError: told.add, onHost: (given) => host = given ?? host);
+      await loads(tester);
+      unawaited(host!.showFile('https://subtitles.example/Film.it.srt'));
+      await tester.pump(FakeMpv.opening);
+      mpv().saysError(unknown);
+      await tester.pump();
+      expect(told, isEmpty);
+      await leave(tester);
+    });
+
     testWidgets('is one when it is the film\'s', (tester) async {
       await choosesAWebSubtitle(tester);
       mpv().saysError(refusedBy('127.0.0.1:1'));
@@ -1054,6 +1067,7 @@ void main() {
       await loadsTheAudioAlone(tester);
       mpv().saysDecoderError('ad', 'Could not open codec.');
       mpv().saysDecoderError('ad', noDecoder);
+      mpv().stops();
       await tester.pump();
       expect(controls.error.value, noDecoder);
       expect(told, [noDecoder]);
@@ -1063,9 +1077,79 @@ void main() {
     testWidgets('when its sound cannot be converted', (tester) async {
       await loadsTheAudioAlone(tester);
       mpv().saysFatal(noConversion, prefix: 'af');
+      mpv().stops();
       await tester.pump();
       expect(controls.error.value, noConversion);
       expect(told, [noConversion]);
+      await leave(tester);
+    });
+
+    testWidgets('once, when mpv says it in other words as it opens', (tester) async {
+      await loadsTheAudioAlone(tester);
+      mpv().saysDecoderError('ad', noDecoder);
+      await tester.pump();
+      mpv().saysNothingToPlay();
+      await tester.pump();
+      mpv().stops();
+      await tester.pump();
+      expect(told, ['No video or audio streams selected.']);
+      await leave(tester);
+    });
+
+    testWidgets('once, also when that comes after', (tester) async {
+      await loadsTheAudioAlone(tester);
+      mpv().saysDecoderError('ad', noDecoder);
+      mpv().stops();
+      await tester.pump();
+      mpv().saysNothingToPlay();
+      await tester.pump();
+      expect(told, [noDecoder]);
+      await leave(tester);
+    });
+
+    testWidgets('once, when its filters fail for that', (tester) async {
+      const noFilter = 'Audio filter initialized failed!';
+      await loadsTheAudioAlone(tester);
+      mpv().saysFatal(noConversion, prefix: 'af');
+      await tester.pump();
+      mpv().saysError(noFilter);
+      await tester.pump();
+      mpv().stops();
+      await tester.pump();
+      expect(told, [noFilter]);
+      await leave(tester);
+    });
+
+    testWidgets('not when its video is listed later', (tester) async {
+      await loadsTheAudioAlone(tester);
+      mpv().saysDecoderError('ad', noDecoder);
+      mpv().saysFatal(noConversion, prefix: 'af');
+      await tester.pump();
+      expect(told, isEmpty);
+      await loads(tester);
+      mpv().ends();
+      await tester.pump();
+      expect(controls.error.value, isNull);
+      expect(told, isEmpty);
+      await leave(tester);
+    });
+
+    testWidgets('not when it is the video that cannot be converted', (tester) async {
+      await loadsTheAudioAlone(tester);
+      mpv().saysFatal(noConversion, prefix: 'vf');
+      mpv().stops();
+      await tester.pump();
+      expect(controls.error.value, isNull);
+      expect(told, isEmpty);
+      await leave(tester);
+    });
+
+    testWidgets('not when the stream opens again, which lists no track', (tester) async {
+      await loadsTheAudioAlone(tester);
+      mpv().saysDecoderError('ad', noDecoder);
+      await tester.pump();
+      await jump(tester, const Duration(minutes: 30));
+      expect(told, isEmpty);
       await leave(tester);
     });
 
