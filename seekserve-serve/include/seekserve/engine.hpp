@@ -35,6 +35,7 @@
 #include "seekserve/wait_focus.hpp"
 #include "seekserve/written_pieces.hpp"
 #include "seekserve/piece_reader.hpp"
+#include "seekserve/resume_requests.hpp"
 #include "seekserve/mkv_subtitle_source.hpp"
 #include "seekserve/subtitle_track.hpp"
 #include "seekserve/byte_source.hpp"
@@ -401,8 +402,11 @@ private:
     // The resume data of every torrent, in place of the answers that were lost
     // (app #701).
     void ask_again_for_resume_data();
-    // One request was answered at `when`, with data or with nothing to write.
-    void resume_data_answered(lt::time_point when);
+    // One request of a torrent was answered at `when`.
+    void resume_data_answered(const lt::torrent_handle& handle, ResumeAnswer answer,
+                              lt::time_point when);
+    // The requests not answered yet, of every torrent. Called with resume_mu_ held.
+    int resume_requests_left() const;
     // Asks for every torrent and waits for the answers, up to
     // SessionConfig::resume_flush_timeout.
     void flush_resume_data();
@@ -477,9 +481,10 @@ private:
     std::map<lt::torrent_handle, std::shared_ptr<WrittenPieces>> written_;
     std::mutex written_mu_;
 
-    // Resume data requests libtorrent has not answered yet, and since when its
-    // answers are to those: the ones before were lost, some of them.
-    int resume_pending_ = 0;
+    // Resume data requests libtorrent has not answered yet, torrent by torrent,
+    // and since when its answers are to those: the ones before were lost, some
+    // of them. Guarded by resume_mu_.
+    std::map<lt::torrent_handle, ResumeRequests> resume_requests_;
     lt::time_point resume_asked_again_{};
     // The flushes the closing engine waits for. Guarded by resume_mu_.
     std::set<lt::torrent_handle> last_flushes_;

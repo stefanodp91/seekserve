@@ -338,7 +338,7 @@ void SeekServeEngine::wire_alerts() {
             if (auto found = sessions_->id_of(a.handle)) {
                 save_resume_answer(a.handle, *found, a.params);
             }
-            resume_data_answered(a.timestamp());
+            resume_data_answered(a.handle, ResumeAnswer::kData, a.timestamp());
         });
 
     // libtorrent has looked at the files of a torrent: the pieces it found
@@ -390,7 +390,10 @@ void SeekServeEngine::wire_alerts() {
     // Nothing changed since the last save, no metadata yet, torrent gone.
     sessions_->alert_dispatcher().on<lt::save_resume_data_failed_alert>(
         [this](const lt::save_resume_data_failed_alert& a) {
-            resume_data_answered(a.timestamp());
+            const bool nothing_new = a.error == lt::errors::resume_data_not_modified;
+            resume_data_answered(a.handle,
+                                 nothing_new ? ResumeAnswer::kNothingNew : ResumeAnswer::kFailed,
+                                 a.timestamp());
         });
 }
 
@@ -1814,7 +1817,7 @@ void SeekServeEngine::ask_resume_data(const lt::torrent_handle& handle,
                                       lt::resume_data_flags_t flags) {
     try {
         handle.save_resume_data(flags);
-        ++resume_pending_;
+        resume_requests_[handle].asked(bool(flags & lt::torrent_handle::only_if_modified));
     } catch (const std::exception& e) {
         // The torrent left the session meanwhile: no alert will come.
         logger::debug("Engine: no resume data: {}", e.what());
@@ -1955,13 +1958,23 @@ void SeekServeEngine::files_looked_at(const TorrentId& id) {
     unchecked_ids_.erase(id);
 }
 
-void SeekServeEngine::resume_data_answered(lt::time_point when) {
+void SeekServeEngine::resume_data_answered(const lt::torrent_handle& handle, ResumeAnswer answer,
+                                           lt::time_point when) {
     {
         std::lock_guard lock(resume_mu_);
         if (when < resume_asked_again_) return;  // not one of those counted now
-        if (resume_pending_ > 0) --resume_pending_;
+        const auto requests = resume_requests_.find(handle);
+        if (requests == resume_requests_.end()) return;
+        requests->second.answered(answer);
+        if (requests->second.left() == 0) resume_requests_.erase(requests);
     }
     resume_cv_.notify_all();
+}
+
+int SeekServeEngine::resume_requests_left() const {
+    int left = 0;
+    for (const auto& [handle, requests] : resume_requests_) left += requests.left();
+    return left;
 }
 
 void SeekServeEngine::flush_resume_data() {
@@ -1979,10 +1992,10 @@ void SeekServeEngine::flush_resume_data() {
 
     std::unique_lock lock(resume_mu_);
     bool done = resume_cv_.wait_until(
-        lock, until, [this] { return resume_pending_ == 0 && last_flushes_.empty(); });
+        lock, until, [this] { return resume_requests_.empty() && last_flushes_.empty(); });
     if (!done) {
         logger::warn("Engine: {} resume data request(s) and {} flush(es) unanswered at shutdown",
-                     resume_pending_, last_flushes_.size());
+                     resume_requests_left(), last_flushes_.size());
     }
 }
 

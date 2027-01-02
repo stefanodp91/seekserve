@@ -25,6 +25,7 @@ add_executable(seekserve-unit-tests
     unit/test_tracker_list.cpp
     unit/test_tracker_turn.cpp
     unit/test_wait_focus.cpp
+    unit/test_resume_requests.cpp
     unit/test_listener_need.cpp
     unit/test_peer_share.cpp
     unit/test_upload_tap.cpp
@@ -185,7 +186,8 @@ seekserve_hooked_source(extern/libtorrent/src/mmap_storage.cpp
     "// extend our file priorities in case it's truncated" "seekserve_test_before_priorities()")
 seekserve_hooked_source(extern/libtorrent/src/mmap_disk_io.cpp
     "m_completed_jobs.append(m_ios, std::move(jobs))" "seekserve_test_before_answer(ret > 0)"
-    "j->storage->delete_files(a.flags, j->error)" "seekserve_test_before_deletion()")
+    "j->storage->delete_files(a.flags, j->error)" "seekserve_test_before_deletion()"
+    "j->storage->release_files(j->error)" "seekserve_test_before_release()")
 
 add_executable(seekserve-disk-tests
     integration/test_written_pieces.cpp

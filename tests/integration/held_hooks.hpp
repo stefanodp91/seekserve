@@ -11,6 +11,9 @@ bool seekserve_test_before_write(int piece, libtorrent::storage_error& error);
 void seekserve_test_before_priorities();
 // Before the files of a torrent are deleted.
 void seekserve_test_before_deletion();
+// Before the files of a torrent are let go, which is how libtorrent waits for
+// what the disk was doing with them.
+void seekserve_test_before_release();
 // Before the end of a job is told, on the thread that did it.
 void seekserve_test_before_answer(bool held_others_back);
 

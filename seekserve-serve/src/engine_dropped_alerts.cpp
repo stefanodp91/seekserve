@@ -98,8 +98,9 @@ void SeekServeEngine::make_up_for_lost_alerts(const lt::alerts_dropped_alert& a,
 //
 // The count goes to the new requests in one step, or the engine that closes
 // would find it at zero in between. What was asked before has its answer once
-// libtorrent answers a call made now. Not what waits for the disk: its answer
-// counts for a new one, and the close may end that one answer early.
+// libtorrent answers a call made now. Not what waits for the disk: that answer
+// counts for a new one only if it has the data, all of it and as it is by then
+// (ResumeRequests).
 void SeekServeEngine::ask_again_for_resume_data() {
     if (!config_.session.resume_data) return;
     std::vector<lt::torrent_handle> handles;
@@ -108,7 +109,7 @@ void SeekServeEngine::ask_again_for_resume_data() {
         std::lock_guard lock(resume_mu_);
         (void)sessions_->session().is_paused();
         resume_asked_again_ = lt::clock_type::now();
-        resume_pending_ = 0;
+        resume_requests_.clear();
         for (const auto& handle : handles) {
             ask_resume_data(handle, lt::torrent_handle::save_info_dict |
                                         lt::torrent_handle::flush_disk_cache);
