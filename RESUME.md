@@ -8,7 +8,7 @@ register, roadmap) lives in the app repository, `obsidian-eclipse`, in
 
 **What changes from 0.8.3.** The engine alone: a share with subtitles takes `{"shown_track": 2}` instead of lines (app #769), and that
 subtitle track of a Matroska file goes as the first and only default one, without new Clusters. Checked on the Mac with files made by
-ffmpeg, Cues at the end and in the head: every track chosen is the one a reader takes, audio and video are the same packets. Not seen on a TV yet; tracks made
+ffmpeg, Cues at the end and in the head: every track chosen is the one a reader takes, audio and video are the same packets. Seen on a TV (Android 11) on 2027-01-02: each of three text tracks chosen is the one shown, also after a jump; tracks made
 of pictures go the same way, and whether a TV draws them is not known.
 
 **What changed in 0.8.3 from 0.8.2.** The player alone: a file of subtitles that does not open and an audio device that fails are
