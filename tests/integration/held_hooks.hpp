@@ -19,3 +19,9 @@ void seekserve_test_before_answer(bool held_others_back);
 void seekserve_test_torrent_added();
 // A torrent has left the session, whose manager still holds its lock.
 void seekserve_test_torrent_removed();
+// A file chosen has its stream on the server there is now, and the engine does
+// not know it as the reader's yet.
+void seekserve_test_stream_given();
+// The servers start again: the engine has read which file had a stream, and has
+// not given it a new one yet.
+void seekserve_test_stream_to_renew();

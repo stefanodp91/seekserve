@@ -11,14 +11,18 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <iterator>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <libtorrent/create_torrent.hpp>
@@ -28,6 +32,8 @@
 #include "seekserve/mkv_structure.hpp"
 #include "seekserve/mkv_subtitle_source.hpp"
 #include "seekserve/subtitle_track.hpp"
+
+#include "held_hooks.hpp"
 
 namespace seekserve {
 namespace {
@@ -51,7 +57,10 @@ bool wait_for(Pred done, std::chrono::seconds limit = std::chrono::seconds(10)) 
 
 // A .torrent for the file `name` of dir/engine; returns its path.
 std::string torrent_of(const fs::path& dir, const std::string& name) {
-    lt::create_torrent ct(lt::list_files((dir / "engine" / name).string()), kPiece);
+    auto files = lt::list_files((dir / "engine" / name).string());
+    std::sort(files.begin(), files.end(),
+              [](const auto& a, const auto& b) { return a.filename < b.filename; });
+    lt::create_torrent ct(std::move(files), kPiece);
     lt::set_piece_hashes(ct, (dir / "engine").string());
     auto buf = ct.generate_buf();
     auto path = (dir / (name + ".torrent")).string();
@@ -60,11 +69,16 @@ std::string torrent_of(const fs::path& dir, const std::string& name) {
     return path;
 }
 
-// Writes `name` into dir/engine and a .torrent for it; returns its path.
-std::string make_torrent(const fs::path& dir, const std::string& name, int seed) {
+// Writes `name` into dir/engine.
+void write_file(const fs::path& dir, const std::string& name, int seed) {
     std::vector<char> data(kSize);
     for (int i = 0; i < kSize; ++i) data[i] = static_cast<char>(i * 31 + seed);
     std::ofstream((dir / "engine" / name).string(), std::ios::binary).write(data.data(), kSize);
+}
+
+// The same and a .torrent for it; returns its path.
+std::string make_torrent(const fs::path& dir, const std::string& name, int seed) {
+    write_file(dir, name, seed);
     return torrent_of(dir, name);
 }
 
@@ -134,9 +148,32 @@ bool is_complete(SeekServeEngine& engine, const std::string& id) {
     return j.value("has_metadata", false) && j.value("progress", 0.0) >= 1.0;
 }
 
-// The bytes of the file make_torrent wrote with `seed`, from the stream.
-void expect_stream(SeekServeEngine& engine, const std::string& id, int seed) {
-    auto url = engine.get_stream_url(id, 0);
+// While it lives, the engine does something of the test at one of the places of
+// held_hooks.hpp, the first time it gets there.
+class Meanwhile {
+public:
+    enum Place { given, to_renew };
+
+    Meanwhile(Place place, std::function<void()> then) : place_(place) { at(place) = std::move(then); }
+    ~Meanwhile() { at(place_) = nullptr; }
+    Meanwhile(const Meanwhile&) = delete;
+    Meanwhile& operator=(const Meanwhile&) = delete;
+
+    static void reached(Place place) {
+        if (auto then = std::exchange(at(place), nullptr)) then();
+    }
+
+private:
+    static std::function<void()>& at(Place place) {
+        static std::function<void()> places[2];
+        return places[place];
+    }
+    Place place_;
+};
+
+// The bytes of the file write_file wrote with `seed`, from the stream.
+void expect_stream(SeekServeEngine& engine, const std::string& id, int seed, FileIndex file = 0) {
+    auto url = engine.get_stream_url(id, file);
     ASSERT_TRUE(url);
     const auto reply = http_get(url.value(), "bytes=0-" + std::to_string(kSize - 1));
     ASSERT_EQ(answer_code(reply), 206) << reply.substr(0, 200);
@@ -274,6 +311,76 @@ TEST_F(EngineStreamingTest, AFileChosenBeforeTheServersStartIsServed) {
     ASSERT_TRUE(engine.select_file(id.value(), 0));
     ASSERT_TRUE(engine.start_server(0));
     expect_stream(engine, id.value(), 7);
+}
+
+// A file chosen while the servers start again is the one a player reads,
+// whoever comes first (app #702).
+class EngineStreamingRestartTest : public EngineStreamingTest {
+protected:
+    static constexpr FileIndex kBefore = 0;
+    static constexpr FileIndex kMeanwhile = 1;
+
+    static int seed_of(FileIndex file) { return 7 + 4 * file; }
+
+    void SetUp() override {
+        EngineStreamingTest::SetUp();
+        fs::create_directories(dir_ / "engine" / "Pack");
+        write_file(dir_, "Pack/a.mkv", seed_of(kBefore));
+        write_file(dir_, "Pack/b.mkv", seed_of(kMeanwhile));
+        engine_ = std::make_unique<SeekServeEngine>(config_);
+        ASSERT_TRUE(engine_->start_server(0));
+        auto added = engine_->add_torrent(torrent_of(dir_, "Pack"));
+        ASSERT_TRUE(added);
+        id_ = added.value();
+        ASSERT_TRUE(wait_for([&] { return is_complete(*engine_, id_); }));
+        ASSERT_TRUE(engine_->select_file(id_, kBefore));
+        expect_stream(*engine_, id_, seed_of(kBefore), kBefore);
+        engine_->stop_server();
+    }
+
+    void TearDown() override {
+        engine_.reset();
+        EngineStreamingTest::TearDown();
+    }
+
+    // What `other` does on another thread while this one is in between: done by
+    // then, or after it when the engine makes it wait.
+    static std::function<void()> meanwhile(std::future<bool>& done, std::function<bool()> other) {
+        return [&done, other = std::move(other)] {
+            done = std::async(std::launch::async, other);
+            done.wait_for(std::chrono::seconds(1));
+        };
+    }
+
+    void expect_the_file_chosen_meanwhile() {
+        expect_stream(*engine_, id_, seed_of(kMeanwhile), kMeanwhile);
+        EXPECT_EQ(json::parse(engine_->get_status_json(id_)).value("selected_file", -1), kMeanwhile);
+    }
+
+    std::unique_ptr<SeekServeEngine> engine_;
+    std::string id_;
+};
+
+TEST_F(EngineStreamingRestartTest, AFileChosenWhileTheStreamsAreRenewedIsServed) {
+    std::future<bool> chosen;
+    Meanwhile hook(Meanwhile::to_renew, meanwhile(chosen, [&] {
+        return engine_->select_file(id_, kMeanwhile).ok();
+    }));
+    ASSERT_TRUE(engine_->start_server(0));
+    ASSERT_TRUE(chosen.valid());
+    ASSERT_TRUE(chosen.get());
+    expect_the_file_chosen_meanwhile();
+}
+
+TEST_F(EngineStreamingRestartTest, AFileBeingChosenWhenTheServersStartIsServed) {
+    std::future<bool> started;
+    Meanwhile hook(Meanwhile::given, meanwhile(started, [&] {
+        return engine_->start_server(0).ok();
+    }));
+    ASSERT_TRUE(engine_->select_file(id_, kMeanwhile));
+    ASSERT_TRUE(started.valid());
+    ASSERT_TRUE(started.get());
+    expect_the_file_chosen_meanwhile();
 }
 
 // JSON that is no object threw on the connection's thread, which ended the
@@ -843,3 +950,8 @@ TEST_F(EngineFileShareTest, AFileShareServesNoOtherAddressAndEndsWithTheServers)
 
 }  // namespace
 }  // namespace seekserve
+
+void seekserve_test_stream_given() { seekserve::Meanwhile::reached(seekserve::Meanwhile::given); }
+void seekserve_test_stream_to_renew() {
+    seekserve::Meanwhile::reached(seekserve::Meanwhile::to_renew);
+}

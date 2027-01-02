@@ -90,9 +90,13 @@ endfunction()
 seekserve_hooked_source(seekserve-core/src/session_manager.cpp
     "logger::info(\"TorrentSessionManager: added torrent {}\"" "seekserve_test_torrent_added()"
     "logger::info(\"TorrentSessionManager: removed torrent {}\"" "seekserve_test_torrent_removed()")
+seekserve_hooked_source(seekserve-serve/src/engine.cpp
+    "update_shares(id, reader, state->source, file_info.value().path)" "seekserve_test_stream_given()"
+    "if (wanted.reader < 0) continue" "seekserve_test_stream_to_renew()")
 
 add_executable(seekserve-integration-tests
     "${CMAKE_CURRENT_BINARY_DIR}/held_session_manager.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/held_engine.cpp"
     integration/test_session_lifecycle.cpp
     integration/test_http_range_server.cpp
     integration/test_http_range_server_wait.cpp
@@ -116,7 +120,9 @@ add_executable(seekserve-integration-tests
     integration/test_upload_tap.cpp
 )
 
-target_include_directories(seekserve-integration-tests PRIVATE integration)
+target_include_directories(seekserve-integration-tests PRIVATE
+    integration "${CMAKE_SOURCE_DIR}/seekserve-serve/src"
+)
 target_link_libraries(seekserve-integration-tests
     PRIVATE
         seekserve-core
