@@ -747,16 +747,11 @@ TEST_F(MultiFileTorrent, TheStatusSaysWhatEachWantedFileHas) {
 }
 
 // With every wanted piece there, libtorrent closes its connections to the
-// seeds (close_redundant_connections, on by default) and takes a peer back
-// only a minute after it let it go (min_reconnect_time). So the next file of
-// a pack, selected when the one before is complete, does not start at once:
-// with one seeder, as here, it waits for that minute, which this test does
-// not wait for. In a swarm the peers that are not seeds stay and the
-// trackers may give others; how long the app's queue waits between two files
-// of a pack was never measured on a phone (app BUG-198).
-// To be looked at in P4, where the next file of a pack may start while a
-// player holds the torrent (app DEC-246).
-TEST_F(MultiFileTorrent, WithEveryWantedPieceThereTheSeederIsLetGo) {
+// seeds (close_redundant_connections, on by default). The next file of a pack,
+// selected when the one before is complete, has them back at once, even the
+// only one, as here: until patches/libtorrent/0021 nobody looked for it (app
+// #692). wait_for() waits less than min_reconnect_time, a minute.
+TEST_F(MultiFileTorrent, TheSeederLetGoAtTheEndComesBackForTheNextFile) {
     LoopbackSocks5 proxy;
     ASSERT_NE(proxy.port(), 0);
     proxy.limit_download(kTrickle);
@@ -778,9 +773,8 @@ TEST_F(MultiFileTorrent, WithEveryWantedPieceThereTheSeederIsLetGo) {
         << engine.get_status_json(id);
 
     ASSERT_TRUE(engine.select_file(id, e03));
-    std::this_thread::sleep_for(std::chrono::seconds(3));
-    EXPECT_EQ(peers_of(engine, id), 0) << engine.get_status_json(id);
-    EXPECT_FALSE(completed.has(e03));
+    ASSERT_TRUE(wait_for([&] { return completed.has(e03); }))
+        << engine.get_status_json(id);
     EXPECT_EQ(status_of(engine, id)["selected_file"], e03);
     // What the file before had stays as it was.
     EXPECT_EQ(downloaded(kE01), seeded(kE01));

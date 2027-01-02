@@ -183,6 +183,25 @@ void main() {
     expect(ssSaysNotOpened('tcp: Connection reset', web), isFalse);
   });
 
+  test('ffmpeg says which server is not reached, and not which file (app #770)', () {
+    String refused(String server) => 'tcp: Connection to tcp://$server failed: Connection refused';
+    expect(ssSaysNotReached(refused('192.0.2.7:8080'), 'http://192.0.2.7:8080/a.srt'), isTrue);
+    expect(ssSaysNotReached(refused('192.0.2.7:8080'), 'http://192.0.2.7:80/a.srt'), isFalse);
+    expect(ssSaysNotReached(refused('192.0.2.7:80'), 'http://192.0.2.7:8080/a.srt'), isFalse);
+    // The port an address leaves out is said all the same.
+    expect(ssSaysNotReached(refused('subs.example:80'), 'http://Subs.example/a.srt'), isTrue);
+    expect(ssSaysNotReached(refused('subs.example:443'), 'https://subs.example/a.srt'), isTrue);
+    expect(ssSaysNotReached(refused('subs.example:80'), 'https://subs.example/a.srt'), isFalse);
+    expect(ssSaysNotReached(refused('[2001:db8::7]:80'), 'http://[2001:db8::7]/a.srt'), isTrue);
+    expect(ssSaysNotReached(refused('[2001:db8::8]:80'), 'http://[2001:db8::7]/a.srt'), isFalse);
+    // Without an address it has no port to say.
+    const unknown = 'tcp: Failed to resolve hostname subs.example: Name or service not known';
+    expect(ssSaysNotReached(unknown, 'https://subs.example:8443/a.srt'), isTrue);
+    expect(ssSaysNotReached(unknown, 'https://other.example/a.srt'), isFalse);
+    expect(ssSaysNotReached(refused('192.0.2.7:80'), 'file:///films/a.srt'), isFalse);
+    expect(ssSaysNotReached('tcp: Connection reset', 'http://192.0.2.7/a.srt'), isFalse);
+  });
+
   test('a decoder that does not open is an attempt, not the last word', () {
     expect(ssIsDecoderAttempt('Could not open codec.'), isTrue);
     expect(

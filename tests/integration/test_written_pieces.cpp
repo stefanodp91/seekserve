@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <memory>
@@ -56,6 +57,9 @@ void seekserve_test_before_priorities() {
 }
 void seekserve_test_before_deletion() {
     seekserve::test::HeldWrite::before(seekserve::test::HeldWrite::kDeletion);
+}
+void seekserve_test_before_release() {
+    seekserve::test::HeldWrite::before(seekserve::test::HeldWrite::kRelease);
 }
 void seekserve_test_before_answer(bool held_others_back) {
     seekserve::test::FailedWrite::before_answer();
@@ -165,11 +169,11 @@ protected:
     }
 
     // The torrent of what write() put in a folder.
-    std::shared_ptr<lt::torrent_info const> torrent_of(const char* folder) {
+    std::shared_ptr<lt::torrent_info const> torrent_of(const char* folder, int piece = kPiece) {
         auto files = lt::list_files((dir_ / "seed" / folder).string());
         std::sort(files.begin(), files.end(),
                   [](const auto& a, const auto& b) { return a.filename < b.filename; });
-        lt::create_torrent ct(std::move(files), kPiece, lt::create_torrent::v1_only);
+        lt::create_torrent ct(std::move(files), piece, lt::create_torrent::v1_only);
         lt::set_piece_hashes(ct, (dir_ / "seed").string());
         return lt::load_torrent_buffer(ct.generate_buf()).ti;
     }
@@ -1060,6 +1064,38 @@ TEST_F(WrittenPiecesFailedTest, AFailedWriteIsToldBeforeTheFlushThatWaitedForIt)
     }
 }
 
+// With the min_reconnect_time there is without a word, a minute: the seeder that
+// was let go does not wait for it, and wait_for() waits less.
+class WrittenPiecesSeederLetGoTest : public WrittenPiecesFailedTest {
+protected:
+    void configure(SeekServeEngine::Config&) const override {}
+};
+
+// The seeder is let go at the end, and the session has looked for others since:
+// it is asked again all the same once the torrent lacks something (app #692).
+TEST_F(WrittenPiecesSeederLetGoTest, APieceLostLongAfterTheEndComesAgain) {
+    HeldWrite write(kHeldPiece);
+    FailedWrite failure(kHeldPiece, boost::system::errc::no_space_on_device);
+    download_with_a_held_write(write, /*behind=*/1);
+    std::this_thread::sleep_for(3s);  // some ticks of libtorrent
+    write.let_go();
+    ASSERT_TRUE(wait_for([&] { return failure.done(); }));
+    std::this_thread::sleep_for(500ms);
+    ASSERT_TRUE(engine_->resume_torrent(id_));  // room again
+    EXPECT_TRUE(wait_for([&] { return on_disk(kHeldPiece) == right(kHeldPiece); }))
+        << engine_->get_status_json(id_);
+}
+
+// The same with no write that fails: the next file of a pack, chosen a while
+// after the one before ended.
+TEST_F(WrittenPiecesSeederLetGoTest, AFileChosenLongAfterTheEndComes) {
+    add_and_choose(/*behind=*/-1);
+    ASSERT_TRUE(wait_for([&] { return verified(); })) << engine_->get_status_json(id_);
+    std::this_thread::sleep_for(3s);
+    ASSERT_TRUE(engine_->set_wanted_files(id_, 1, -1));
+    EXPECT_TRUE(wait_for([&] { return verified(); })) << engine_->get_status_json(id_);
+}
+
 // The queue of the alerts full, during an event of the engine that takes its
 // time: what the alerts dropped would have said is read again (app #595).
 class WrittenPiecesDroppedAlertsTest : public WrittenPiecesFailedTest {
@@ -1092,6 +1128,15 @@ protected:
     // wait too: a pause has one, a choice of files does not. The torrent already
     // there is slow, or one of its files would be the event.
     void hold_alerts() {
+        ASSERT_NO_FATAL_FAILURE(hold_the_alert_thread());
+        // A choice has a normal alert and a high one, an add a critical one.
+        for (int i = 0; i < 3 * kQueue; ++i) ASSERT_TRUE(engine_->select_file(held_with_, 0));
+        std::this_thread::sleep_for(200ms);
+        for (int i = 0; i < 2 * kQueue; ++i) ASSERT_TRUE(engine_->add_torrent(magnet_of(*second_)));
+    }
+
+    // That alone: the queue still has room.
+    void hold_the_alert_thread() {
         ASSERT_EQ(status().value("alerts_dropped", -1), 0) << "the queue is too short";
         engine_->set_event_callback([this](const std::string&) {
             std::unique_lock lock(alerts_mu_);
@@ -1103,11 +1148,10 @@ protected:
             std::lock_guard lock(alerts_mu_);
             return alerts_held_;
         }));
-        // A choice has a normal alert and a high one, an add a critical one.
-        for (int i = 0; i < 3 * kQueue; ++i) ASSERT_TRUE(engine_->select_file(held_with_, 0));
-        std::this_thread::sleep_for(200ms);
-        for (int i = 0; i < 2 * kQueue; ++i) ASSERT_TRUE(engine_->add_torrent(magnet_of(*second_)));
     }
+
+    // The torrent added to hold them.
+    const TorrentId& held_with() const { return held_with_; }
 
     void let_alerts_go() {
         {
@@ -1127,6 +1171,11 @@ protected:
             return json::parse(engine_->get_status_json(held_with_)).value("alerts_dropped", 0) > 0;
         }));
         std::this_thread::sleep_for(200ms);
+        return lost_names();
+    }
+
+    // Of the output captured, the alerts the engine says it lost.
+    static std::set<std::string> lost_names() {
         const auto log = ::testing::internal::GetCapturedStdout();
         std::cout << log;
         const std::string said = "alerts lost:";
@@ -1280,6 +1329,184 @@ TEST_F(WrittenPiecesDroppedAlertsTest, AFilmDeletedMeanwhileIsAddedAgain) {
 
     ASSERT_EQ(again.wait_for(5s), std::future_status::ready);
     EXPECT_TRUE(again.get());
+}
+
+// The answers to what was asked of the resume data, lost (app #701).
+class WrittenPiecesDroppedResumeDataTest : public WrittenPiecesDroppedAlertsTest {
+protected:
+    void configure(SeekServeEngine::Config& config) const override {
+        WrittenPiecesDroppedAlertsTest::configure(config);
+        config.session.resume_save_interval = 1s;
+        config.session.resume_flush_timeout = 20s;  // not to be taken for a slow close
+    }
+
+    // The film chosen and saved, with no piece there and nobody to give one.
+    void choose_with_no_piece() {
+        proxy_.limit_download(kPiece / 2);
+        add();
+        proxy_.limit_download(kPiece / 16);  // no piece asked already comes in time
+        seeder_->remove_torrent(seeder_->find_torrent(ti_->info_hashes().v1));
+        ASSERT_TRUE(engine_->set_wanted_files(id_, 0, -1));
+        ASSERT_TRUE(wait_for([&] { return saved_choice() == std::vector<bool>{true, false}; }));
+    }
+
+    // Alerts held while every torrent is saved, and the answers lost.
+    void lose_the_answers(const std::function<void()>& meanwhile = [] {}) {
+        ASSERT_NO_FATAL_FAILURE(hold_alerts());
+        meanwhile();
+        std::this_thread::sleep_for(2500ms);  // two ticks of the engine
+        ASSERT_TRUE(let_alerts_go_and_tell().count(name<lt::save_resume_data_alert>()));
+    }
+
+    void expect_a_quick_close() {
+        auto closed = close();
+        EXPECT_EQ(closed.wait_for(5s), std::future_status::ready);
+        closed.get();
+    }
+
+    std::vector<std::string> saved_trackers() {
+        lt::error_code ec;
+        return lt::read_resume_data(OfflineCacheManager(cache_).load_resume_data(id_), ec).trackers;
+    }
+
+    // Of each file, whether the resume data in the database want it.
+    std::vector<bool> saved_choice() { return saved_choice(id_); }
+    std::vector<bool> saved_choice(const TorrentId& id) {
+        lt::error_code ec;
+        const auto row =
+            lt::read_resume_data(OfflineCacheManager(cache_).load_resume_data(id), ec);
+        std::vector<bool> wanted;
+        for (const auto priority : row.file_priorities) wanted.push_back(priority != lt::dont_download);
+        wanted.resize(2, true);  // libtorrent leaves out the last ones at their default
+        return wanted;
+    }
+};
+
+TEST_F(WrittenPiecesDroppedResumeDataTest, TheEngineDoesNotWaitForThemAsItCloses) {
+    add_and_choose(/*behind=*/1);
+    ASSERT_TRUE(wait_for([&] { return verified(); })) << engine_->get_status_json(id_);
+    ASSERT_NO_FATAL_FAILURE(lose_the_answers());
+    expect_a_quick_close();
+    EXPECT_EQ(saved_pieces(), kFilePieces);
+}
+
+// For libtorrent what it answered is saved, and nothing is new after that. With
+// no piece there no flush asks again.
+TEST_F(WrittenPiecesDroppedResumeDataTest, WhatTheySaidIsSavedAllTheSame) {
+    ASSERT_NO_FATAL_FAILURE(choose_with_no_piece());
+    ASSERT_NO_FATAL_FAILURE(
+        lose_the_answers([&] { ASSERT_TRUE(engine_->set_wanted_files(id_, -1, 1)); }));
+    ASSERT_TRUE(saved().empty());
+    expect_a_quick_close();
+    EXPECT_EQ(saved_choice(), (std::vector<bool>{false, true}));
+}
+
+// Lost while the engine waits for them, with the last choice of files still on
+// its way to the disk: it closes as soon as that is there, and saved.
+TEST_F(WrittenPiecesDroppedResumeDataTest, LostAsItClosesTheyAreAskedAgainAfterTheDisk) {
+    ASSERT_NO_FATAL_FAILURE(choose_with_no_piece());
+    ASSERT_NO_FATAL_FAILURE(hold_alerts());
+    HeldWrite choice(HeldWrite::kPriorities);
+    ASSERT_TRUE(engine_->set_wanted_files(id_, -1, 1));
+    ASSERT_TRUE(wait_for([&] { return choice.reached(); }));
+    auto closed = close();
+    std::this_thread::sleep_for(500ms);  // asked, and the answers that need no disk lost
+    ::testing::internal::CaptureStdout();
+    let_alerts_go();
+    EXPECT_EQ(closed.wait_for(1s), std::future_status::timeout);
+    EXPECT_TRUE(lost_names().count(name<lt::save_resume_data_alert>()));
+    choice.let_go();
+    EXPECT_EQ(closed.wait_for(5s), std::future_status::ready);
+    closed.get();
+    EXPECT_EQ(saved_choice(), (std::vector<bool>{false, true}));
+}
+
+// What the engine that closes asks after the disk may come back with nothing new,
+// as the answer that was lost took it: that is no answer to what is asked in its
+// place. On pause, or libtorrent has new counters to save at each second.
+TEST_F(WrittenPiecesDroppedResumeDataTest, NothingNewIsNoAnswerToWhatIsAskedAgain) {
+    // Pieces of two blocks: one is being written, and the piece is not whole.
+    const std::string tracker = "http://127.0.0.1:1/announce";
+    write(kFilm, content_of(kPiece * 32, 4), "Blocks");
+    const auto blocks = torrent_of("Blocks", 2 * kPiece);
+    seed(blocks);
+    proxy_.limit_download(kPiece / 2);
+    HeldWrite disk([] {
+        std::set<int> pieces;
+        for (int p = 0; p < 16; ++p) pieces.insert(p);
+        return pieces;
+    }());
+    const auto added = engine_->add_torrent(magnet_of(*blocks) + "&tr=" + tracker);
+    ASSERT_TRUE(added);
+    id_ = added.value();
+    ASSERT_TRUE(wait_for([&] { return disk.reached(); }));
+    ASSERT_TRUE(engine_->pause_torrent(id_));
+    proxy_.limit_download(kPiece / 16);
+    ASSERT_TRUE(wait_for([&] { return saved_trackers() == std::vector<std::string>{tracker}; }));
+
+    ASSERT_NO_FATAL_FAILURE(hold_alerts());
+    ASSERT_TRUE(engine_->remove_trackers(id_, {tracker}));
+    auto closed = close();
+    std::this_thread::sleep_for(500ms);
+    ::testing::internal::CaptureStdout();
+    let_alerts_go();
+    EXPECT_EQ(closed.wait_for(1s), std::future_status::timeout);
+    EXPECT_TRUE(lost_names().count(name<lt::save_resume_data_alert>()));
+    // The flush of the pause and what was asked before come back, the rest not yet.
+    disk.hold_too(HeldWrite::kRelease, /*passes=*/2);
+    disk.let_go(disk.reached_pieces());
+    EXPECT_EQ(closed.wait_for(1s), std::future_status::timeout);
+    disk.let_go();
+    EXPECT_EQ(closed.wait_for(5s), std::future_status::ready);
+    closed.get();
+    EXPECT_EQ(saved_trackers(), std::vector<std::string>{});
+}
+
+TEST_F(WrittenPiecesDroppedResumeDataTest, LostAsItClosesEveryTorrentIsSaved) {
+    ASSERT_NO_FATAL_FAILURE(choose_with_no_piece());
+    std::vector<TorrentId> ids{id_};
+    for (const char* const folder : {"Third", "Fourth", "Fifth"}) {
+        write(kFilm, content_of(kPiece * 4, static_cast<std::uint32_t>(10 + ids.size())), folder);
+        write(kOther, content_of(kPiece * 4, static_cast<std::uint32_t>(20 + ids.size())), folder);
+        const auto torrent = torrent_of(folder);
+        seed(torrent);
+        ids.push_back(add(*torrent));
+        ASSERT_TRUE(engine_->set_wanted_files(ids.back(), 0, -1));
+        ASSERT_TRUE(engine_->pause_torrent(ids.back()));
+    }
+    for (const auto& id : ids) {
+        ASSERT_TRUE(wait_for([&] { return saved_choice(id) == std::vector<bool>{true, false}; }));
+    }
+    ASSERT_NO_FATAL_FAILURE(hold_alerts());
+    for (const auto& id : ids) ASSERT_TRUE(engine_->set_wanted_files(id, -1, 1));
+    auto closed = close();
+    std::this_thread::sleep_for(500ms);
+    ::testing::internal::CaptureStdout();
+    let_alerts_go();
+    EXPECT_EQ(closed.wait_for(5s), std::future_status::ready);
+    closed.get();
+    EXPECT_TRUE(lost_names().count(name<lt::save_resume_data_alert>()));
+    for (const auto& id : ids) EXPECT_EQ(saved_choice(id), (std::vector<bool>{false, true})) << id;
+}
+
+// Torrents on pause: libtorrent has nothing new to save, and only that is lost.
+TEST_F(WrittenPiecesDroppedResumeDataTest, TheEngineDoesNotWaitForWhatHadNothingNew) {
+    ASSERT_NO_FATAL_FAILURE(choose_with_no_piece());
+    ASSERT_NO_FATAL_FAILURE(hold_the_alert_thread());
+    // Each has an event, which waits with the alerts once it is on pause.
+    std::vector<std::future<Result<void>>> paused;
+    for (const auto& id : {id_, held_with()}) {
+        paused.push_back(
+            std::async(std::launch::async, [this, id] { return engine_->pause_torrent(id); }));
+    }
+    std::this_thread::sleep_for(2500ms);  // two ticks: what was new has room for its answer
+    for (int i = 0; i < 4 * kQueue; ++i) ASSERT_TRUE(engine_->add_torrent(magnet_of(*ti_)));
+    std::this_thread::sleep_for(2500ms);
+    const auto lost = let_alerts_go_and_tell();
+    EXPECT_TRUE(lost.count(name<lt::save_resume_data_failed_alert>()));
+    EXPECT_FALSE(lost.count(name<lt::save_resume_data_alert>()));
+    for (auto& pause : paused) EXPECT_TRUE(pause.get());
+    expect_a_quick_close();
 }
 
 }  // namespace

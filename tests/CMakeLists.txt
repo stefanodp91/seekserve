@@ -25,6 +25,7 @@ add_executable(seekserve-unit-tests
     unit/test_tracker_list.cpp
     unit/test_tracker_turn.cpp
     unit/test_wait_focus.cpp
+    unit/test_resume_requests.cpp
     unit/test_listener_need.cpp
     unit/test_peer_share.cpp
     unit/test_upload_tap.cpp
@@ -90,9 +91,15 @@ endfunction()
 seekserve_hooked_source(seekserve-core/src/session_manager.cpp
     "logger::info(\"TorrentSessionManager: added torrent {}\"" "seekserve_test_torrent_added()"
     "logger::info(\"TorrentSessionManager: removed torrent {}\"" "seekserve_test_torrent_removed()")
+seekserve_hooked_source(seekserve-serve/src/engine.cpp
+    "update_shares(id, reader, state->source, file_info.value().path)" "seekserve_test_stream_given()"
+    "if (wanted.reader < 0) continue" "seekserve_test_stream_to_renew()"
+    "auto result = choose()" "seekserve_test_files_to_want()"
+    "if (wanted.reader < 0 && wanted.background < 0) return" "seekserve_test_start_to_end()")
 
 add_executable(seekserve-integration-tests
     "${CMAKE_CURRENT_BINARY_DIR}/held_session_manager.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/held_engine.cpp"
     integration/test_session_lifecycle.cpp
     integration/test_http_range_server.cpp
     integration/test_http_range_server_wait.cpp
@@ -116,7 +123,9 @@ add_executable(seekserve-integration-tests
     integration/test_upload_tap.cpp
 )
 
-target_include_directories(seekserve-integration-tests PRIVATE integration)
+target_include_directories(seekserve-integration-tests PRIVATE
+    integration "${CMAKE_SOURCE_DIR}/seekserve-serve/src"
+)
 target_link_libraries(seekserve-integration-tests
     PRIVATE
         seekserve-core
@@ -177,7 +186,8 @@ seekserve_hooked_source(extern/libtorrent/src/mmap_storage.cpp
     "// extend our file priorities in case it's truncated" "seekserve_test_before_priorities()")
 seekserve_hooked_source(extern/libtorrent/src/mmap_disk_io.cpp
     "m_completed_jobs.append(m_ios, std::move(jobs))" "seekserve_test_before_answer(ret > 0)"
-    "j->storage->delete_files(a.flags, j->error)" "seekserve_test_before_deletion()")
+    "j->storage->delete_files(a.flags, j->error)" "seekserve_test_before_deletion()"
+    "j->storage->release_files(j->error)" "seekserve_test_before_release()")
 
 add_executable(seekserve-disk-tests
     integration/test_written_pieces.cpp

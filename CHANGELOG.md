@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A file chosen while the servers start again is served: its stream was undone, or stayed on the server of before, and the
+  player got a `404`. And a file behind the reader's, chosen as the start with priority of the reader ends, is no longer put
+  back to the one of before (app #702).
+- When libtorrent's queue of alerts was full, the engine that closed waited for the lost answers about the resume data for the
+  whole `resume_flush_timeout`, and what they said, such as the last choice of files, was not saved. They are asked again
+  (app #701).
+- A web subtitle whose server refuses the connection, or has no address, is no error of the film, unless the film is on
+  the same server: ffmpeg names the server and not the file (app #770).
+- A file of audio alone that stops, as no decoder opens for the track or nothing converts its sound, is an error: mpv said it
+  in its log only (app #770).
+- Two more errors of a video decoder are no longer told while mpv goes on to the next one (app #770).
+- With `close_redundant_connections` on, the seeds let go as a torrent finishes come back as soon as it lacks something again, such
+  as the next file of a pack; until another peer was known they did not come back at all (app #692, `patches/libtorrent/0021`).
+
 ## 0.9.0 - 2027-01-02
 
 ### Added — A subtitle track of the film for a device that shows only the default one (app #769)

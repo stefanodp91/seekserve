@@ -108,6 +108,13 @@ class FakeMpv extends Fake implements NativePlayer {
     saysBuffering(false);
   }
 
+  /// mpv gives the file up: it lets its tracks go, and is not at the end.
+  void stops() {
+    state = state.copyWith(tracks: const Tracks(), track: const Track());
+    _said.tracksController.add(state.tracks);
+    _said.trackController.add(state.track);
+  }
+
   void saysPlaying(bool playing) {
     state = state.copyWith(playing: playing);
     _said.playingController.add(playing);
@@ -132,8 +139,8 @@ class FakeMpv extends Fake implements NativePlayer {
 
   /// What stops a part of mpv for good: in the log alone, as media_kit makes
   /// an error only of the level `error`.
-  void saysFatal(String text) =>
-      _said.logController.add(PlayerLog(prefix: 'cplayer', level: 'fatal', text: text));
+  void saysFatal(String text, {String prefix = 'cplayer'}) =>
+      _said.logController.add(PlayerLog(prefix: prefix, level: 'fatal', text: text));
 
   /// The decoder gave a picture.
   void saysPicture() => _said.videoParamsController.add(const VideoParams(dw: 1920, dh: 1080));

@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <map>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -26,6 +27,8 @@ public:
     static constexpr int kPriorities = -1;
     // Or the deletion of the files of a torrent.
     static constexpr int kDeletion = -3;
+    // Or the files of a torrent let go.
+    static constexpr int kRelease = -4;
 
     explicit HeldWrite(int piece) : HeldWrite(std::set<int>{piece}) {}
     explicit HeldWrite(std::set<int> pieces) {
@@ -37,10 +40,17 @@ public:
     HeldWrite(const HeldWrite&) = delete;
     HeldWrite& operator=(const HeldWrite&) = delete;
 
+    // From now on `piece` is held too, once it has come `passes` times.
+    void hold_too(int piece, int passes) {
+        std::lock_guard lock(gate().mu);
+        gate().held.insert(piece);
+        gate().passes[piece] = passes;
+    }
     void let_go() {
         {
             std::lock_guard lock(gate().mu);
             gate().held.clear();
+            gate().passes.clear();
         }
         gate().cv.notify_all();
     }
@@ -61,6 +71,11 @@ public:
     static void before(int piece) {
         std::unique_lock lock(gate().mu);
         if (!gate().held.count(piece)) return;
+        if (const auto left = gate().passes.find(piece);
+            left != gate().passes.end() && left->second > 0) {
+            --left->second;
+            return;
+        }
         gate().reached.insert(piece);
         gate().cv.wait(lock, [&] { return !gate().held.count(piece); });
     }
@@ -71,6 +86,7 @@ private:
         std::condition_variable cv;
         std::set<int> held;
         std::set<int> reached;
+        std::map<int, int> passes;
     };
     static Gate& gate() {
         static Gate g;

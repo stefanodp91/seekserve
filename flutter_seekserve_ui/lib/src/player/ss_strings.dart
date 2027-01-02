@@ -115,11 +115,16 @@ bool ssIsFormatNotReady(String error) =>
     error.contains('recognize file format') ||
     error.contains('Invalid data found');
 
-/// True for one decoder that does not open while mpv goes on to the next
-/// one, the hardware before the software: when a track opens and none is
-/// left, mpv says «Failed to initialize a decoder» too (app #766).
-bool ssIsDecoderAttempt(String error) =>
-    error.contains('Could not open codec');
+/// True for one decoder that does not open, or stops, while mpv goes on to
+/// the next one, the hardware before the software: when a track opens and none
+/// is left, mpv says «Failed to initialize a decoder» too (app #766, #770).
+bool ssIsDecoderAttempt(String error) => _decoderAttempts.any(error.contains);
+
+const _decoderAttempts = [
+  'Could not open codec',
+  'Could not set codec parameters',
+  'Could not copy back hardware decoded frame',
+];
 
 const _noDecoder = 'Failed to initialize a decoder';
 
@@ -160,6 +165,22 @@ final _outsideFile = RegExp('^(Can not open external file |No (sub|audio) stream
 bool ssSaysNotOpened(String error, String address) =>
     error == 'Failed to open $address.' || error.startsWith("Cannot open file '${_pathOf(address)}': ");
 
+/// True when [error] says that the server of [address] is not reached.
+/// ffmpeg's words name the server alone: one that refuses with its port, one
+/// without an address by its name (app #770). After a redirect it is another
+/// server, which nothing here knows.
+bool ssSaysNotReached(String error, String address) {
+  final asked = Uri.tryParse(address);
+  if (asked == null || asked.host.isEmpty) return false;
+  final unknown = _unknownServer.firstMatch(error)?.group(1);
+  if (unknown != null) return unknown.toLowerCase() == asked.host;
+  final refused = Uri.tryParse(_refusedServer.firstMatch(error)?.group(1) ?? '');
+  return refused != null && refused.host == asked.host && refused.port == asked.port;
+}
+
+final _refusedServer = RegExp(r'Connection to (tcp://\S+) failed: ');
+final _unknownServer = RegExp(r'Failed to resolve hostname (\S+): ');
+
 const _fileScheme = 'file://';
 
 /// The path mpv makes of [address]: it takes `#` and `?` as part of the name.
@@ -187,6 +208,17 @@ bool ssIsVideoLost(PlayerLog log) => switch (log.level) {
     };
 
 const _noVideoOutput = ['the selected video_out', 'Could not initialize video chain'];
+
+/// True when mpv gives the audio up: no decoder opens for it, or nothing
+/// converts its sound. Only the prefix says that it is the audio's: of a video
+/// (`vf`) the same words may be an attempt (app #770).
+bool ssIsSoundOver(PlayerLog log) => switch ((log.prefix, log.level)) {
+      ('ad', 'error') => log.text.contains(_noDecoder),
+      ('af', 'fatal') => log.text.contains(_noConversion),
+      _ => false,
+    };
+
+const _noConversion = 'Cannot convert decoder/filter output';
 
 /// True when mpv stops because no track of the file can be played, such as
 /// one of audio alone that no decoder opens. Only the log says it: it is

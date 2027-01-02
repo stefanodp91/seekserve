@@ -31,9 +31,12 @@ class SsChosenTracks {
   /// not open when another is already chosen.
   final Set<String> _files = {};
 
-  /// Whether [error] is of a file of subtitles asked, not of the film (app
-  /// #768).
-  bool isOfAFile(String error) => _files.any((file) => ssSaysNotOpened(error, file));
+  /// Whether [error] is of a file of subtitles asked, not of [film] (app
+  /// #768). A server that is also the film's may have refused either: it stays
+  /// an error (app #770).
+  bool isOfAFile(String error, {required String film}) => _files.any((file) =>
+      ssSaysNotOpened(error, file) ||
+      (ssSaysNotReached(error, file) && !ssSaysNotReached(error, film)));
 
   /// The player is about to open the stream again.
   void opens() {

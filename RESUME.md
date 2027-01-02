@@ -6,6 +6,15 @@ register, roadmap) lives in the app repository, `obsidian-eclipse`, in
 
 ## The state on 2027-01-02 (0.9.0)
 
+**After 0.9.0, with no new number yet.** Four fixes ([changelog](CHANGELOG.md)), tried on the
+Mac alone: a choice of files while the servers start or a start with priority ends (app #702), the resume data whose answer was lost
+(app #701), and what the player tells of a web subtitle, of a file of audio alone and of the attempts of the video decoder (app #770). What the real
+mpv and ffmpeg say there is read in their sources, not seen. The fourth is a patch to libtorrent, `0021`: the seeds let go at the end come
+back (app #692). With `share_when_finished` off, as in our app, the tests pass without it too: a torrent that has finished looks for
+nobody, and its list of peers does not learn that it has. Not when the list is full (3000 peers, `max_peerlist_size`): one more peer heard
+of then tells it (`erase_peers`), so the fault could be there too; read in the code, not tried. To go back to a commit without it:
+`git -C extern/libtorrent checkout -- .`, then configure.
+
 **What changes from 0.8.3.** The engine alone: a share with subtitles takes `{"shown_track": 2}` instead of lines (app #769), and that
 subtitle track of a Matroska file goes as the first and only default one, without new Clusters. Checked on the Mac with files made by
 ffmpeg, Cues at the end and in the head: every track chosen is the one a reader takes, audio and video are the same packets. Seen on a TV (Android 11) on 2027-01-02: each of three text tracks chosen is the one shown, also after a jump; tracks made
@@ -74,11 +83,15 @@ python3 -B tests/test_release_guide.py -v
 | 0.7.0, 2026-12-30 (the code of `18ccc23`) | 450, 45, 55, 214, 46 | 446, 45, 55, 209, 46 |
 | 0.7.1, 2027-01-01 (the code of `da059cb`) | 457, 45, 55, 218, 46 | 453, 45, 55, 213, 46 |
 
-- At 0.9.0, offline: 461 unit, 45 disk, 56 C API and 218 integration tests. From 0.8.0 to 0.8.3 no native code changes: the figures are those of 0.7.1.
-- The player: 436 tests and `flutter analyze` clean at 0.8.3, the same at 0.9.0 (423 at 0.8.2, 414 at 0.8.1, 411 at 0.8.0, 408 at 0.7.0 and 0.7.1). They drive the whole widget with a player that is not mpv
+- At 0.9.0, offline: 461 unit, 45 disk, 56 C API and 218 integration tests. After the four fixes, on 2027-01-02: 465, 53, 56, 221 and 46
+  pending write in `debug`; 461 and one skipped, 53, 56, 216 and 46 in `slim`. From 0.8.0 to 0.8.3 no native code changes: the figures are those of 0.7.1.
+- The player: 454 tests and `flutter analyze` clean after app #770; 436 at 0.8.3, the same at 0.9.0 (423 at 0.8.2, 414 at 0.8.1, 411 at 0.8.0, 408 at 0.7.0 and 0.7.1). They drive the whole widget with a player that is not mpv
   (`test/support/fake_video.dart`): that mpv numbers the tracks as they come is known, not tested here.
-- `tsan`: the disk group alone, at `cae6ca7`, with no race. `WrittenPiecesQuotaTest.TheServersStartAgainWhileFilesEnd` shows
+- `tsan`: the disk group and, of the integration one, `EngineStreaming*:EngineShare*:EngineFileShare*:EngineResumeData*`, 53 and 63 tests after
+  the four fixes, with no warning; before, the disk group alone, at `cae6ca7`, with no race. `WrittenPiecesQuotaTest.TheServersStartAgainWhileFilesEnd` shows
   the race of app #686 only there. `slim` and `tsan` were configured with nothing to download (vcpkg's local cache).
+- The tests of `0021` fail without it. `MultiFileTorrent.TheSeederLetGoAtTheEndComesBackForTheNextFile` was
+  `WithEveryWantedPieceThereTheSeederIsLetGo`, which took the fault for what libtorrent does.
 - The new tests of `0019` and `0020` fail without their patch: three times out of three; 20 s with no peer (the wait was 58 s).
 
 **To resume.** Read this section and the issues of the app (`repo:seekserve`); `git submodule update extern/libtorrent` after a pull,
@@ -91,11 +104,15 @@ new number is in files that count as part of it.
 - App #592: `MultiFileTorrent.TheStatusSaysWhatEachWantedFileHas` failed rarely. It says more now when it fails; why it failed is not known.
 - App #277: the tests show the hole in the code, not the case seen on a phone. media_kit says nothing of a stop right after a
   pause (`isBufferingStateChangeAllowed`), so the player is not looked at then.
-- Lost alerts not covered: `file_completed_alert` (no event, no save of its own) and the answers with resume data.
-- When the write of the last piece fails some seconds after the end, the one seeder, let go as redundant
-  (`close_redundant_connections`), did not come back within 20 seconds, with no alert lost. Not looked into.
+- Lost alerts not covered: `file_completed_alert` (no event, no save of its own).
+- After app #701: when the answers are lost, one asked before that waits for the disk may count for the new one of its torrent if it has the data,
+  which are all there as they are by then; "nothing new" does not count (`ResumeRequests`). With more torrents than three times `alert_queue_size` (5000) the answers asked again could be lost again, without end.
+- After app #770: a web subtitle after a redirect is refused by another server, which the player does not know, and is told as an error of the
+  film; so is one on the film's own server. A software decoder that does not open halfway through a film, after the hardware one has failed, is taken for
+  one more attempt. A song with a cover whose audio is lost says nothing while it goes on: for mpv the cover is a video, and it does not stop. The
+  error comes if it ends without having gone on.
 - After patch `0020`: seeds that leave on their own when the whole torrent is here still wait at least 60 s, so a file deleted
-  and wanted again within a minute of the end waits for them (with `share_when_finished` on, maybe until another peer is known:
+  and wanted again within a minute of the end waits for them (that minute alone since `0021`, no longer until another peer is known:
   read in the code, not tried); the queue's own pause still makes its peers wait; a peer that hears late of the old connection's
   end refuses the new one as a duplicate, and waits as before; in the first 3 minutes of a session the peers let go lose their
   precedence in the resume data, when more than 100 are known.
@@ -457,7 +474,7 @@ The app pins this repository by commit and `flutter pub get` fetches it from Git
   the next file may have nobody to ask until peers come back. In a swarm the peers that are not seeds
   stay, and the trackers may give others. Both are settings of the engine since `e99f321`
   (`close_redundant_connections`, `min_reconnect_time`), and the app turns the first off; the peers the engine lets go for
-  a pause or a check come back at once with patch `0020`. Since `5a93e9e` a torrent that wants two files is finished only when both are whole,
+  a pause or a check come back at once with patch `0020`, those let go at the end with `0021`. Since `5a93e9e` a torrent that wants two files is finished only when both are whole,
   so while the reader's file is not whole the seeds stay and the next file behind it starts at once;
   with the reader's file whole, or with no reader, it is as before.
 - Also seen there: between the metadata and the first `select_file` every file of a new torrent is

@@ -338,7 +338,7 @@ void SeekServeEngine::wire_alerts() {
             if (auto found = sessions_->id_of(a.handle)) {
                 save_resume_answer(a.handle, *found, a.params);
             }
-            resume_data_answered();
+            resume_data_answered(a.handle, ResumeAnswer::kData, a.timestamp());
         });
 
     // libtorrent has looked at the files of a torrent: the pieces it found
@@ -389,8 +389,11 @@ void SeekServeEngine::wire_alerts() {
 
     // Nothing changed since the last save, no metadata yet, torrent gone.
     sessions_->alert_dispatcher().on<lt::save_resume_data_failed_alert>(
-        [this](const lt::save_resume_data_failed_alert&) {
-            resume_data_answered();
+        [this](const lt::save_resume_data_failed_alert& a) {
+            const bool nothing_new = a.error == lt::errors::resume_data_not_modified;
+            resume_data_answered(a.handle,
+                                 nothing_new ? ResumeAnswer::kNothingNew : ResumeAnswer::kFailed,
+                                 a.timestamp());
         });
 }
 
@@ -701,11 +704,13 @@ Result<void> SeekServeEngine::select_file(const TorrentId& id, FileIndex fi) {
         return make_error_code(catalog_.has_metadata(id) ? errc::file_not_found
                                                          : errc::metadata_not_ready);
     }
+    std::lock_guard choice(choice_mu_);
     return want_files(id, fi, -1, /*new_reader=*/true);
 }
 
 Result<void> SeekServeEngine::set_wanted_files(const TorrentId& id, FileIndex reader,
                                                FileIndex background) {
+    std::lock_guard choice(choice_mu_);
     return want_files(id, reader, background, /*new_reader=*/false);
 }
 
@@ -829,13 +834,15 @@ Result<void> SeekServeEngine::want_files(const TorrentId& id, FileIndex reader,
         // The priorities of the files. libtorrent works the pieces' out
         // again from them, which also takes back the low priority it leaves
         // on a piece that lost its deadline. The ends of the next file stay
-        // ahead, until it is the reader's (app BUG-231).
-        std::vector<PieceIndex> ahead;
-        {
+        // ahead, until it is the reader's (app BUG-231). With mu_ held, as the
+        // end of a start with priority sets again the files it reads from the
+        // catalog: it put back the ones of before (app #702).
+        const auto choose = [&] {
             std::lock_guard lock(mu_);
-            ahead = ends_ahead_pieces(id, reader);
-        }
-        auto result = catalog_.set_wanted_files(id, reader, background, handle, ahead);
+            return catalog_.set_wanted_files(id, reader, background, handle,
+                                             ends_ahead_pieces(id, reader));
+        };
+        auto result = choose();
         if (!result) return result;
 
         // What the reader that left asked for and has not come yet goes too
@@ -847,7 +854,7 @@ Result<void> SeekServeEngine::want_files(const TorrentId& id, FileIndex reader,
         // wanted lose, libtorrent asks again.
         if (old_reader >= 0 && !keeps_reader && reader != old_reader &&
             cancel_requests(handle)) {
-            result = catalog_.set_wanted_files(id, reader, background, handle, ahead);
+            result = choose();
             if (!result) return result;
         }
         {
@@ -1548,6 +1555,7 @@ Result<SeekServeEngine::ShareActivity> SeekServeEngine::share_activity(const std
 }
 
 void SeekServeEngine::renew_streams() {
+    std::lock_guard choice(choice_mu_);
     std::vector<TorrentId> ids;
     {
         std::lock_guard lock(mu_);
@@ -1801,16 +1809,18 @@ void SeekServeEngine::request_resume_data(const lt::torrent_handle& handle,
     if (!even_if_unchanged) flags |= lt::torrent_handle::only_if_modified;
     if (after_the_disk) flags |= lt::torrent_handle::flush_disk_cache;
 
-    {
-        std::lock_guard lock(resume_mu_);
-        ++resume_pending_;
-    }
+    std::lock_guard lock(resume_mu_);
+    ask_resume_data(handle, flags);
+}
+
+void SeekServeEngine::ask_resume_data(const lt::torrent_handle& handle,
+                                      lt::resume_data_flags_t flags) {
     try {
         handle.save_resume_data(flags);
+        resume_requests_[handle].asked(bool(flags & lt::torrent_handle::only_if_modified));
     } catch (const std::exception& e) {
         // The torrent left the session meanwhile: no alert will come.
         logger::debug("Engine: no resume data: {}", e.what());
-        resume_data_answered();
     }
 }
 
@@ -1948,12 +1958,23 @@ void SeekServeEngine::files_looked_at(const TorrentId& id) {
     unchecked_ids_.erase(id);
 }
 
-void SeekServeEngine::resume_data_answered() {
+void SeekServeEngine::resume_data_answered(const lt::torrent_handle& handle, ResumeAnswer answer,
+                                           lt::time_point when) {
     {
         std::lock_guard lock(resume_mu_);
-        if (resume_pending_ > 0) --resume_pending_;
+        if (when < resume_asked_again_) return;  // not one of those counted now
+        const auto requests = resume_requests_.find(handle);
+        if (requests == resume_requests_.end()) return;
+        requests->second.answered(answer);
+        if (requests->second.left() == 0) resume_requests_.erase(requests);
     }
     resume_cv_.notify_all();
+}
+
+int SeekServeEngine::resume_requests_left() const {
+    int left = 0;
+    for (const auto& [handle, requests] : resume_requests_) left += requests.left();
+    return left;
 }
 
 void SeekServeEngine::flush_resume_data() {
@@ -1971,10 +1992,10 @@ void SeekServeEngine::flush_resume_data() {
 
     std::unique_lock lock(resume_mu_);
     bool done = resume_cv_.wait_until(
-        lock, until, [this] { return resume_pending_ == 0 && last_flushes_.empty(); });
+        lock, until, [this] { return resume_requests_.empty() && last_flushes_.empty(); });
     if (!done) {
         logger::warn("Engine: {} resume data request(s) and {} flush(es) unanswered at shutdown",
-                     resume_pending_, last_flushes_.size());
+                     resume_requests_left(), last_flushes_.size());
     }
 }
 

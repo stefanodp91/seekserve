@@ -35,6 +35,7 @@
 #include "seekserve/wait_focus.hpp"
 #include "seekserve/written_pieces.hpp"
 #include "seekserve/piece_reader.hpp"
+#include "seekserve/resume_requests.hpp"
 #include "seekserve/mkv_subtitle_source.hpp"
 #include "seekserve/subtitle_track.hpp"
 #include "seekserve/byte_source.hpp"
@@ -217,7 +218,7 @@ private:
 
     // The files `id` wants from now on. With `new_reader` the reader gets a
     // new state and a new stream even if it is the file a player has now,
-    // which is what select_file has always done.
+    // which is what select_file has always done. Called with choice_mu_ held.
     Result<void> want_files(const TorrentId& id, FileIndex reader,
                             FileIndex background, bool new_reader);
 
@@ -338,6 +339,8 @@ private:
                              bool after_the_disk = false);
     void request_resume_data(const TorrentId& id);
     void request_all_resume_data();
+    // The request itself, and its count. Called with resume_mu_ held.
+    void ask_resume_data(const lt::torrent_handle& handle, lt::resume_data_flags_t flags);
     // The index of the cache under max_storage_bytes, when there is one: a
     // file in use has its row, back if the quota had taken it, and keeps it.
     void index_again(const TorrentId& id, FileIndex file);
@@ -396,8 +399,14 @@ private:
     // written. False for a torrent being checked: nothing is known of it.
     bool doubt_written(const lt::torrent_handle& handle);
     void forget_torrents_gone();
-    // One request was answered, with data or with nothing to write.
-    void resume_data_answered();
+    // The resume data of every torrent, in place of the answers that were lost
+    // (app #701).
+    void ask_again_for_resume_data();
+    // One request of a torrent was answered at `when`.
+    void resume_data_answered(const lt::torrent_handle& handle, ResumeAnswer answer,
+                              lt::time_point when);
+    // The requests not answered yet, of every torrent. Called with resume_mu_ held.
+    int resume_requests_left() const;
     // Asks for every torrent and waits for the answers, up to
     // SessionConfig::resume_flush_timeout.
     void flush_resume_data();
@@ -442,6 +451,11 @@ private:
     };
     std::unordered_map<TorrentId, EndsAhead> ends_ahead_;
     mutable std::mutex mu_;
+    // One choice of files at a time, from what it reads to the stream it gives,
+    // and none while the servers that start give the streams again: one in
+    // between was undone, or its stream stayed on the server of before (app
+    // #702). Taken after lifecycle_mu_, before shares_mu_ and mu_.
+    std::mutex choice_mu_;
 
     EventCallback event_cb_;
     mutable std::mutex event_mu_;
@@ -467,8 +481,11 @@ private:
     std::map<lt::torrent_handle, std::shared_ptr<WrittenPieces>> written_;
     std::mutex written_mu_;
 
-    // Resume data requests libtorrent has not answered yet.
-    int resume_pending_ = 0;
+    // Resume data requests libtorrent has not answered yet, torrent by torrent,
+    // and since when its answers are to those: the ones before were lost, some
+    // of them. Guarded by resume_mu_.
+    std::map<lt::torrent_handle, ResumeRequests> resume_requests_;
+    lt::time_point resume_asked_again_{};
     // The flushes the closing engine waits for. Guarded by resume_mu_.
     std::set<lt::torrent_handle> last_flushes_;
     std::mutex resume_mu_;
