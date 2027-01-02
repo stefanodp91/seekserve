@@ -118,6 +118,10 @@ bool ssTracksLoaded(Tracks tracks) =>
     tracks.video.any((t) => t.id != 'auto' && t.id != 'no') ||
     tracks.audio.any((t) => t.id != 'auto' && t.id != 'no');
 
+/// Whether the file has a video to watch: the cover of a song is none.
+bool ssHasVideo(Tracks tracks) =>
+    tracks.video.any((t) => t.id != 'auto' && t.id != 'no' && t.albumart != true);
+
 /// The subtitle tracks the host is told, as [SsSubtitleTrackInfo]; null
 /// while the player has not loaded the file, such as when it opens the
 /// stream again (an unstick or a seek far away): its list is empty then,

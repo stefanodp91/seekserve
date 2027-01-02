@@ -127,6 +127,62 @@ void main() {
     expect(ssIsTrackError('Failed to open http://127.0.0.1/x'), isFalse);
   });
 
+  test('the video is lost when its output does not open too (app #768)', () {
+    PlayerLog log(String text, {String level = 'fatal'}) =>
+        PlayerLog(prefix: 'cplayer', level: level, text: text);
+    const output = 'Error opening/initializing the selected video_out (--vo) device.';
+    const chain = 'Could not initialize video chain.';
+    expect(ssIsVideoLost(log(output)), isTrue);
+    expect(ssIsVideoLost(log(chain)), isTrue);
+    expect(ssIsVideoLost(log(chain, level: 'v')), isFalse);
+    // The window mpv opens with no film in it.
+    expect(ssIsVideoLost(log('Error opening/initializing the VO window.')), isFalse);
+  });
+
+  test('what fails in the audio alone is an error of one track (app #768)', () {
+    for (final error in [
+      'Could not set decoder parameters.',
+      "Cannot find codec 'truehd' in libavcodec...",
+      'Converting libavcodec frame to mpv frame failed.',
+      'Passthrough format unsupported.',
+    ]) {
+      expect(ssIsTrackError(error), isTrue, reason: error);
+    }
+    expect(ssIsTrackError('Could not set codec parameters.'), isFalse, reason: 'of the video');
+  });
+
+  test('the sound is lost when its output or its filters do not open (app #768)', () {
+    for (final error in [
+      'Could not open/initialize audio device -> no sound.',
+      'Audio filter initialized failed!',
+      'Error reinitializing audio.',
+    ]) {
+      expect(ssIsSoundLost(error), isTrue, reason: error);
+      expect(ssIsTrackError(error), isFalse, reason: error);
+    }
+    expect(ssIsSoundLost('Error decoding audio.'), isFalse, reason: 'one piece of it');
+  });
+
+  test('a file beside the film that does not open (app #768)', () {
+    const web = 'http://127.0.0.1:1/stream/film/3';
+    const disk = 'file:///films/Il%20film.srt';
+    expect(ssIsOutsideFileError('Can not open external file $web.'), isTrue);
+    expect(ssIsOutsideFileError('No sub streams in file /films/Il film.srt.'), isTrue);
+    expect(ssIsOutsideFileError('Failed to open $web.'), isFalse, reason: 'it may be the film');
+    expect(ssSaysNotOpened('Failed to open $web.', web), isTrue);
+    expect(ssSaysNotOpened('Failed to open $disk.', disk), isTrue);
+    expect(ssSaysNotOpened("Cannot open file '/films/Il film.srt': No such file or directory", disk), isTrue);
+    expect(ssSaysNotOpened("Cannot open file '/films/a.srt': Permission denied", '/films/a.srt'), isTrue);
+    for (final name in ['a#1.srt', 'a?.srt', '100%.srt', '%ff.srt']) {
+      expect(ssSaysNotOpened("Cannot open file '/films/$name': Permission denied", 'file:///films/$name'), isTrue,
+          reason: name);
+    }
+    // The film is the file 30, the subtitle the 3.
+    expect(ssSaysNotOpened('Failed to open ${web}0.', web), isFalse);
+    expect(ssSaysNotOpened("Cannot open file '/films/a.srt.mkv': Permission denied", '/films/a.srt'), isFalse);
+    expect(ssSaysNotOpened('tcp: Connection reset', web), isFalse);
+  });
+
   test('a decoder that does not open is an attempt, not the last word', () {
     expect(ssIsDecoderAttempt('Could not open codec.'), isTrue);
     expect(

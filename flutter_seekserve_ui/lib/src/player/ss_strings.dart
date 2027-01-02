@@ -125,15 +125,68 @@ const _noDecoder = 'Failed to initialize a decoder';
 
 /// True for the errors of one track, the video or the audio. Without a
 /// decoder the text does not say which of the two: [ssIsVideoLost] tells
-/// from the log the one that matters (app #767).
-bool ssIsTrackError(String error) =>
-    error.contains(_noDecoder) || error.contains('Error decoding audio');
+/// from the log the one that matters (app #767). The others are of the
+/// audio alone: a decoder of it, one piece, or a first try of its output
+/// (app #768).
+bool ssIsTrackError(String error) => _trackErrors.any(error.contains);
 
-/// True when no decoder opens for the video. As the film opens mpv then
-/// stops; with the audio already playing it goes on with that alone. A film
-/// that loses the audio goes on too, mute, and that is not told here.
-bool ssIsVideoLost(PlayerLog log) =>
-    log.level == 'error' && log.prefix == 'vd' && log.text.contains(_noDecoder);
+const _trackErrors = [
+  _noDecoder,
+  'Error decoding audio',
+  'Could not set decoder parameters',
+  'Cannot find codec',
+  'Converting libavcodec frame',
+  'Passthrough format unsupported',
+];
+
+/// True when mpv gives the audio up: its output or its filters do not open.
+/// A film goes on mute; a file with no video has nothing left (app #768).
+bool ssIsSoundLost(String error) => _soundLost.any(error.contains);
+
+const _soundLost = [
+  'Could not open/initialize audio device',
+  'Audio filter initialized failed',
+  'Error reinitializing audio',
+];
+
+/// True for a file beside the film, such as one of subtitles, that does not
+/// open or has nothing of its kind in it (app #768).
+bool ssIsOutsideFileError(String error) => _outsideFile.hasMatch(error);
+
+final _outsideFile = RegExp('^(Can not open external file |No (sub|audio) streams in file )');
+
+/// True when [error] says that [address] does not open. mpv says it with the
+/// same words for the film and for a file beside it (app #768).
+bool ssSaysNotOpened(String error, String address) =>
+    error == 'Failed to open $address.' || error.startsWith("Cannot open file '${_pathOf(address)}': ");
+
+const _fileScheme = 'file://';
+
+/// The path mpv makes of [address]: it takes `#` and `?` as part of the name.
+String _pathOf(String address) {
+  if (!address.startsWith(_fileScheme)) return address;
+  final path = address.substring(_fileScheme.length);
+  try {
+    return Uri.decodeComponent(path);
+  } on ArgumentError {
+    return path; // A `%` that is only a `%`.
+  } on FormatException {
+    return path; // Bytes that are no text.
+  }
+}
+
+/// True when the video is lost: no decoder opens for it, or its output does
+/// not (app #768). As the film opens mpv then stops; with the audio already
+/// playing it goes on with that alone. A film that loses the audio goes on
+/// too, mute, and that is not told here.
+bool ssIsVideoLost(PlayerLog log) => switch (log.level) {
+      'error' => log.prefix == 'vd' && log.text.contains(_noDecoder),
+      // media_kit makes no error of these.
+      'fatal' => _noVideoOutput.any(log.text.contains),
+      _ => false,
+    };
+
+const _noVideoOutput = ['the selected video_out', 'Could not initialize video chain'];
 
 /// True when mpv stops because no track of the file can be played, such as
 /// one of audio alone that no decoder opens. Only the log says it: it is

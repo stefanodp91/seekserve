@@ -892,6 +892,118 @@ void main() {
     await leave(tester);
   });
 
+  group('what fails beside the video is no error of it (app #768)', () {
+    const noSound = 'Could not open/initialize audio device -> no sound.';
+    const subtitle = 'http://127.0.0.1:1/stream/film/3';
+    late List<String> told;
+
+    setUp(() => told = []);
+
+    Future<void> says(WidgetTester tester, List<String> errors) async {
+      errors.forEach(mpv().saysError);
+      await tester.pump();
+    }
+
+    testWidgets('a subtitle file that does not open', (tester) async {
+      await show(tester, onError: told.add, files: [_subtitleFile]);
+      await loads(tester);
+      controls.selectSubtitle('external:3');
+      await tester.pump(FakeMpv.opening);
+      await says(tester, ['Failed to open $subtitle.', 'Can not open external file $subtitle.']);
+      expect(controls.error.value, isNull);
+      expect(told, isEmpty);
+      await leave(tester);
+    });
+
+    testWidgets('one chosen before another, that fails late', (tester) async {
+      await show(tester, onError: told.add, files: [_subtitleFile]);
+      await loads(tester);
+      controls.selectSubtitle('external:3');
+      await tester.pump(FakeMpv.opening);
+      controls.selectSubtitle('off');
+      await tester.pump(FakeMpv.opening);
+      await says(tester, ['Failed to open $subtitle.']);
+      expect(controls.error.value, isNull);
+      await leave(tester);
+    });
+
+    testWidgets('but the film that does not open is one', (tester) async {
+      await show(tester, onError: told.add, files: [_subtitleFile]);
+      await loads(tester);
+      controls.selectSubtitle('external:3');
+      await tester.pump(FakeMpv.opening);
+      await says(tester, ['Failed to open $_film.']);
+      expect(told, ['Failed to open $_film.']);
+      await leave(tester);
+    });
+
+    testWidgets('the sound that has no output, with the film on the screen', (tester) async {
+      await show(tester, onError: told.add);
+      await loads(tester);
+      await says(tester, [noSound]);
+      expect(controls.error.value, isNull);
+      expect(told, isEmpty);
+      await leave(tester);
+    });
+
+    testWidgets('the sound that fails at the end of the film', (tester) async {
+      await show(tester, onError: told.add);
+      await loads(tester);
+      // media_kit forgets the tracks then.
+      mpv().ends();
+      await tester.pump();
+      await says(tester, [noSound]);
+      expect(told, isEmpty);
+      await leave(tester);
+    });
+
+    testWidgets('a subtitle file that fails once the stream opens again', (tester) async {
+      await show(tester, onError: told.add, files: [_subtitleFile]);
+      await loads(tester);
+      controls.selectSubtitle('external:3');
+      await tester.pump(FakeMpv.opening);
+      // Or the stream opened again would ask for it once more.
+      controls.selectSubtitle('off');
+      await tester.pump(FakeMpv.opening);
+      await jump(tester, const Duration(minutes: 30));
+      await loads(tester, at: const Duration(minutes: 30));
+      await says(tester, ['Failed to open $subtitle.']);
+      expect(told, isEmpty);
+      await leave(tester);
+    });
+
+    testWidgets('but with no video there is nothing else', (tester) async {
+      await show(tester, onError: told.add);
+      mpv().loads(audio: _audio, video: const [VideoTrack('1', 'Cover', null, albumart: true)]);
+      await tester.pump(FakeMpv.opening);
+      await says(tester, [noSound]);
+      expect(told, [noSound], reason: 'a cover is no video');
+      await leave(tester);
+    });
+  });
+
+  for (final noOutput in const [
+    'Could not initialize video chain.',
+    'Error opening/initializing the selected video_out (--vo) device.',
+  ]) {
+    testWidgets('a video with no output stays an error while the audio goes on (app #768): $noOutput', (tester) async {
+      final told = <String>[];
+      await show(tester, onError: told.add);
+      await loads(tester);
+      mpv().saysFatal(noOutput);
+      for (final second in [1, 2, 3]) {
+        mpv().saysPosition(Duration(minutes: 1, seconds: second));
+        await tester.pump();
+      }
+      expect(controls.error.value, noOutput);
+      expect(told, [noOutput]);
+      mpv().saysPicture();
+      await tester.pump();
+      expect(controls.error.value, isNull);
+      await leave(tester);
+    });
+  }
+
   testWidgets('any other error goes once the film moves on', (tester) async {
     await show(tester);
     await loads(tester);

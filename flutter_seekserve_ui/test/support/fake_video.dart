@@ -78,12 +78,14 @@ class FakeMpv extends Fake implements NativePlayer {
 
   /// The file is open: it lists its tracks, and the film goes from [at].
   void loads({
+    List<VideoTrack> video = const [VideoTrack('1', null, null)],
     List<AudioTrack> audio = const [],
     List<SubtitleTrack> subtitles = const [],
     Duration at = const Duration(minutes: 1),
   }) {
     state = state.copyWith(
       tracks: Tracks(
+        video: [...const Tracks().video, ...video],
         audio: [...const Tracks().audio, ...audio],
         subtitle: [...const Tracks().subtitle, ...subtitles],
       ),
@@ -125,13 +127,13 @@ class FakeMpv extends Fake implements NativePlayer {
     saysError(error);
   }
 
-  /// The file has nothing mpv can play: in the log alone, as media_kit makes
+  /// The file has nothing mpv can play.
+  void saysNothingToPlay() => saysFatal('No video or audio streams selected.');
+
+  /// What stops a part of mpv for good: in the log alone, as media_kit makes
   /// an error only of the level `error`.
-  void saysNothingToPlay() => _said.logController.add(const PlayerLog(
-        prefix: 'cplayer',
-        level: 'fatal',
-        text: 'No video or audio streams selected.',
-      ));
+  void saysFatal(String text) =>
+      _said.logController.add(PlayerLog(prefix: 'cplayer', level: 'fatal', text: text));
 
   /// The decoder gave a picture.
   void saysPicture() => _said.videoParamsController.add(const VideoParams(dw: 1920, dh: 1080));

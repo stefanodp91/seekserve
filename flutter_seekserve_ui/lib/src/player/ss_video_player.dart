@@ -98,7 +98,8 @@ class SsVideoPlayer extends StatefulWidget {
   /// Called with the words of an error the player shows: the stream that
   /// does not answer, or the player's own. Not for the errors it tries
   /// again by itself ([ssIsFormatNotReady], [ssIsDecoderAttempt]), nor for
-  /// the audio that fails while the video goes on, mute.
+  /// the audio that fails while the video goes on, mute, nor for a file of
+  /// subtitles that does not open.
   final void Function(String message)? onError;
 
   /// Pauses playback when the app goes to the background, after saying the
@@ -274,6 +275,10 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
   SsSubtitleHostController? _subtitleHost;
   final _localSubtitleScale = ValueNotifier<double>(1);
   StreamSubscription<Tracks>? _tracks;
+
+  /// Whether the file of [_player] has a video. Not read from the player: at
+  /// the end of the film media_kit forgets its tracks.
+  bool _hasVideo = false;
   SsSubtitlePutBack? _putBack;
 
   /// The subtitle tracks from a file, as told to the host.
@@ -331,6 +336,16 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     setState(() => _controls.failed(message));
     widget.onError?.call(message);
   }
+
+  /// Whether the video goes on all the same after [error]: mpv has another
+  /// decoder to try, or what failed is the audio or a file of subtitles,
+  /// [chosen] with the film (app #766, #767, #768).
+  bool _isBesideTheVideo(String error, SsChosenTracks chosen) =>
+      ssIsDecoderAttempt(error) ||
+      ssIsTrackError(error) ||
+      ssIsOutsideFileError(error) ||
+      chosen.isOfAFile(error) ||
+      (ssIsSoundLost(error) && _hasVideo);
 
   void _gotOver() {
     if (mounted && _controls.error.value != null) setState(_controls.recovered);
@@ -443,6 +458,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
       if (!current() || reopens.superseded) return;
       final subtitles = ssSubtitleTracksToTell(tracks, files: _subtitleFiles);
       if (subtitles == null) return;
+      _hasVideo = ssHasVideo(tracks);
       widget.onSubtitleTracks?.call(subtitles);
       widget.onAudioTracks?.call(ssAudioTrackInfos(tracks.audio));
       putBack.loaded();
@@ -487,7 +503,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
         });
         return;
       }
-      if (ssIsDecoderAttempt(err) || ssIsTrackError(err)) return;
+      if (_isBesideTheVideo(err, chosen)) return;
       _recovery.failed();
       _fail(widget.strings.playerError(err));
     });
@@ -577,6 +593,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     _unstick = null;
     unawaited(_tracks?.cancel());
     _tracks = null;
+    _hasVideo = false;
     _putBack = null;
     _chosen = null;
     _opened = false;

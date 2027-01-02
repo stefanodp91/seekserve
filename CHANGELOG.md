@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A file of subtitles that does not open, or that has none in it, is no longer told as an error of the player: the film goes
+  on without it, and a film on pause showed the error until it was started again (app #768).
+- An audio device that does not open is none either while there is a video to watch; in a file of audio alone it is an error
+  as before. Nor is any other fault of a decoder of the audio; a file left with nothing to play as it opens is an
+  error as before (app #768).
+- A video whose output does not open, with the audio going on, is now an error and stays one until a picture comes: mpv says
+  it as `fatal`, and nobody told it over the black screen (app #768).
+
 ## 0.8.2 - 2027-01-01
 
 ### Fixed

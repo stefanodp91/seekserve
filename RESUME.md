@@ -6,7 +6,12 @@ register, roadmap) lives in the app repository, `obsidian-eclipse`, in
 
 ## The state on 2027-01-01 (0.8.2)
 
-**What changes from 0.8.1.** The player alone: the error of a video that no decoder opens stays while the audio goes on,
+**After 0.8.2, in no version yet.** The player alone: a file of subtitles that does not open and an audio device that fails are
+no error of the film, and a video that loses its output is one (app #768). Seen on 2027-01-02 on an emulator (Android 17) with the real
+mpv, a case at a time: a subtitle that is not there, on the web and on disk, one that is not text, the sound taken away from a film and
+from a file of audio alone, and the output taken away from a film that was playing.
+
+**What changed in 0.8.2 from 0.8.1.** The player alone: the error of a video that no decoder opens stays while the audio goes on,
 and what fails in the audio alone is no error of the player (app #767). Seen on 2027-01-01 with files made for it, TrueHD and a
 broken AAC beside H.264, on a phone (Android 16) and an emulator: the error the 0.8.1 showed is gone. A video lost halfway
 was not: at the opening mpv stops the film instead.
@@ -35,8 +40,8 @@ server still answering after them.
   the jumps, the menus and the subtitles chosen while a film loads.
 - C API: `ss_get_share_activity`; the keys `request_log_per_minute` and `delete_wait_timeout_ms`.
 
-**Branches and publication.** Work is on `dev`, in `stefanodp91/seekserve` (`origin`). Everything up to `1a6113d` (0.8.1) is published,
-0.8.2 is not yet. The commit that writes a new number in `CMakeLists.txt` is the last of its version: once `dev` is pushed,
+**Branches and publication.** Work is on `dev`, in `stefanodp91/seekserve` (`origin`). Everything up to `e82f65f` (0.8.2) is published.
+The commit that writes a new number in `CMakeLists.txt` is the last of its version: once `dev` is pushed,
 `.github/workflows/tag.yml` puts the tag on it ("Publishing order" below). `upstream` (`mapo80/seekserve`) had stopped
 at 0.6.0 (`354421f`) when it was last fetched, so the tag is in `origin` alone; `main` is not touched.
 

@@ -1,6 +1,7 @@
 import 'package:media_kit/media_kit.dart';
 
 import 'ss_reopen_memory.dart';
+import 'ss_strings.dart';
 import 'ss_subtitle_choice.dart';
 
 /// Asks a player for the tracks chosen, each time it opens the stream.
@@ -25,6 +26,14 @@ class SsChosenTracks {
   /// The subtitle last asked of the player since it opened the stream: what
   /// it says it draws comes later.
   String? _asked;
+
+  /// The files of subtitles asked of this player: one may say that it does
+  /// not open when another is already chosen.
+  final Set<String> _files = {};
+
+  /// Whether [error] is of a file of subtitles asked, not of the film (app
+  /// #768).
+  bool isOfAFile(String error) => _files.any((file) => ssSaysNotOpened(error, file));
 
   /// The player is about to open the stream again.
   void opens() {
@@ -94,6 +103,7 @@ class SsChosenTracks {
 
   Future<void> _ask(SubtitleTrack track) {
     _asked = track.id;
+    if (track.uri) _files.add(track.id);
     return _player.setSubtitleTrack(track);
   }
 }
