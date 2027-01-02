@@ -596,7 +596,7 @@ These are accepted by the C JSON parser. Use the exact units shown. The [C++ def
 | `resume_data`, `resume_save_interval` | `false`, `0` s | Persist resume state without peer addresses. Zero interval saves only on lifecycle events. |
 | `delete_wait_timeout_ms` | `3000` ms | How long an add waits for libtorrent to delete the files of torrents removed with theirs. The same torrent, still being deleted after that, is refused with `SS_ERR_TIMEOUT`. |
 | `close_redundant_connections` | `true` | Set false to retain seeds when all currently wanted pieces are present. |
-| `min_reconnect_time`, `tracker_answer_timeout` | `60` s, `30` s | How long a peer that left or failed waits before it is taken back, and tracker response timeout. Peers let go by `ss_pause_torrent` or a check do not wait. |
+| `min_reconnect_time`, `tracker_answer_timeout` | `60` s, `30` s | How long a peer that left or failed waits before it is taken back, and tracker response timeout. Peers let go by `ss_pause_torrent`, a check or the end of the download do not wait. |
 | `peer_share_interval` | `0` s | Interval for additional per-peer accounting. Zero disables periodic sampling. |
 | `share_when_finished` | `true` | When false, restrict finished torrent uploads to one byte per second and avoid connections solely for upload. |
 | `tap_reopen_grace_ticks`, `reduced_upload_slots` | `2`, `2` | Ticks before a newly reopened upload can be restricted again, and peer slots in reduced gear |

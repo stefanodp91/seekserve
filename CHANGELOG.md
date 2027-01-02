@@ -15,6 +15,8 @@
 - A file of audio alone that stops, as no decoder opens for the track or nothing converts its sound, is an error: mpv said it
   in its log only (app #770).
 - Two more errors of a video decoder are no longer told while mpv goes on to the next one (app #770).
+- With `close_redundant_connections` on, the seeds let go as a torrent finishes come back as soon as it lacks something again, such
+  as the next file of a pack; until another peer was known they did not come back at all (app #692, `patches/libtorrent/0021`).
 
 ## 0.9.0 - 2027-01-02
 

@@ -1,0 +1,77 @@
+seekserve's patch to libtorrent (app #692), applied by the top CMakeLists.txt
+before libtorrent is built, on top of the submodule's commit and of those
+before.
+
+With close_redundant_connections, on by default, a torrent that finishes lets
+its seeds go. When it lacked something again, a file chosen later or a piece
+whose write had failed, the seeds it knew never came back:
+
+- the peer list keeps its own copy of "finished", under which a seed is no
+  connect candidate, and brought it up to date only when somebody looked for a
+  peer. want_peers() says that nobody has to, with no candidate. Now the torrent
+  tells it at each change of state.
+- each was marked as just seen, and waited for min_reconnect_time, a minute by
+  default. As in 0020, that wait is for peers that left: these are let go by us.
+
+A seed that leaves by itself, being one of two that have nothing to give each
+other, still waits for it.
+
+--- a/include/libtorrent/aux_/peer_list.hpp
++++ b/include/libtorrent/aux_/peer_list.hpp
+@@ -212,6 +212,10 @@
+ 
+ 		void set_max_failcount(torrent_state* st);
+ 
++		// seekserve: the torrent may have finished, or started again. The
++		// seeds are connect candidates only while it has not.
++		void update_finished(torrent_state* st);
++
+ 	private:
+ 
+ 		void recalculate_connect_candidates(torrent_state* state);
+--- a/src/peer_list.cpp
++++ b/src/peer_list.cpp
+@@ -167,6 +167,13 @@
+ 		recalculate_connect_candidates(state);
+ 	}
+ 
++	void peer_list::update_finished(torrent_state* state)
++	{
++		if (bool(m_finished) == state->is_finished) return;
++
++		recalculate_connect_candidates(state);
++	}
++
+ 	// disconnects and removes all peers that are now filtered fills in 'erased'
+ 	// with torrent_peer pointers that were removed from the peer list. Any
+ 	// references to these peers must be cleared immediately after this call
+--- a/src/torrent.cpp
++++ b/src/torrent.cpp
+@@ -9499,8 +9499,12 @@
+ 				}
+ 			}
+ 			for (auto& p : seeds)
++			{
++				// seekserve: as in disconnect_all(), we let it go.
++				p->fast_reconnect(true);
+ 				p->disconnect(errors::torrent_finished, operation_t::bittorrent
+ 					, peer_connection_interface::normal);
++			}
+ 		}
+ 
+ 		if (m_abort) return;
+@@ -12942,6 +12946,14 @@
+ 		m_state = s;
+ 
+ 		update_gauge();
++		// seekserve: before want_peers(), which asks how many candidates
++		// there are. With none nobody looks for a peer, and the peer list
++		// learnt only then that the torrent lacks something again.
++		if (m_peer_list)
++		{
++			torrent_state st = get_peer_list_state();
++			m_peer_list->update_finished(&st);
++		}
+ 		update_want_peers();
+ 		update_want_tick();
+ 		update_state_list();
