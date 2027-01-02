@@ -1031,6 +1031,31 @@ TEST_F(WrittenPiecesFailedTest, APieceLostAtTheEndToAFullDiskComesAgain) {
     EXPECT_EQ(read(kHeldPiece), right(kHeldPiece));
 }
 
+// The seeder is let go at the end, and the session has looked for others since:
+// it is asked again all the same once the torrent lacks something (app #692).
+TEST_F(WrittenPiecesFailedTest, APieceLostLongAfterTheEndComesAgain) {
+    HeldWrite write(kHeldPiece);
+    FailedWrite failure(kHeldPiece, boost::system::errc::no_space_on_device);
+    download_with_a_held_write(write, /*behind=*/1);
+    std::this_thread::sleep_for(3s);  // some ticks of libtorrent
+    write.let_go();
+    ASSERT_TRUE(wait_for([&] { return failure.done(); }));
+    std::this_thread::sleep_for(500ms);
+    ASSERT_TRUE(engine_->resume_torrent(id_));  // room again
+    EXPECT_TRUE(wait_for([&] { return on_disk(kHeldPiece) == right(kHeldPiece); }))
+        << engine_->get_status_json(id_);
+}
+
+// The same with no write that fails: the next file of a pack, chosen a while
+// after the one before ended.
+TEST_F(WrittenPiecesFailedTest, AFileChosenLongAfterTheEndComes) {
+    add_and_choose(/*behind=*/-1);
+    ASSERT_TRUE(wait_for([&] { return verified(); })) << engine_->get_status_json(id_);
+    std::this_thread::sleep_for(3s);
+    ASSERT_TRUE(engine_->set_wanted_files(id_, 1, -1));
+    EXPECT_TRUE(wait_for([&] { return verified(); })) << engine_->get_status_json(id_);
+}
+
 // Any other error stops the torrent until it is started again, which checks it.
 TEST_F(WrittenPiecesFailedTest, APieceLostAtTheEndToABrokenDiskIsNotSavedAsThere) {
     fail_the_last_write(boost::system::errc::io_error);
