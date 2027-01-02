@@ -14,7 +14,7 @@
 
 **Play a selected file while its pieces are still arriving.** SeekServe is a C++17 engine that turns a torrent file into a local, seekable HTTP stream. The player can jump to a different scene without downloading the whole film. Your app controls the queue, the network policy and the lifetime of the engine.
 
-🟠 **[v0.8.2](https://github.com/stefanodp91/seekserve/tree/v0.8.2)** · [Changes since 0.6.0](CHANGELOG.md) · [Move your app to 0.8](docs/ADOPTION.md#coming-from-060) · [Verify the APK](docs/ADOPTION.md#6-verify-the-shipped-build)
+🟠 **[v0.8.3](https://github.com/stefanodp91/seekserve/tree/v0.8.3)** · [Changes since 0.6.0](CHANGELOG.md) · [Move your app to 0.8](docs/ADOPTION.md#coming-from-060) · [Verify the APK](docs/ADOPTION.md#6-verify-the-shipped-build)
 
 | 🟠 Start | 🟢 Seek | 🔵 Recover | 🟣 Package |
 |:---:|:---:|:---:|:---:|
@@ -101,12 +101,12 @@ The theme test checks the actual pixels on the rail, thumb, precision marker, sh
 Use the **same revision** for the Flutter packages and the native build. For an app with its own Android service, start with the [existing service checklist](docs/ADOPTION.md#existing-android-service-and-flutter-app).
 
 ```bash
-git clone --branch v0.8.2 --recurse-submodules https://github.com/mapo80/seekserve.git
+git clone --branch v0.8.3 --recurse-submodules https://github.com/mapo80/seekserve.git
 cd seekserve
 git rev-parse HEAD
 ```
 
-The `v0.8.2` tag is made in [stefanodp91/seekserve](https://github.com/stefanodp91/seekserve). While `mapo80/seekserve` does not have it, use `https://github.com/stefanodp91/seekserve.git` here and in the Git dependencies.
+The `v0.8.3` tag is made in [stefanodp91/seekserve](https://github.com/stefanodp91/seekserve). While `mapo80/seekserve` does not have it, use `https://github.com/stefanodp91/seekserve.git` here and in the Git dependencies.
 
 > [!TIP]
 > **Upgrading from 0.6.0?** Read [what an app has to change](docs/ADOPTION.md#coming-from-060) first. Keep the official Flutter SDK. Update the engine for each ABI and resolve the local player packages together. A service using JNI can keep ownership of the session. Choose the [Flutter path](docs/ADOPTION.md#2-update-your-app), the [service path](docs/ADOPTION.md#3-keep-an-android-service) or [a player you already own](docs/ADOPTION.md). A native rebuild is required for the fixes of the engine.
@@ -132,7 +132,7 @@ Open the URL printed by the demo in a player. Keep its token private. This path 
 ### Add playback to Flutter
 
 1. Build the [native engine](#build-on-another-mac) or connect to a service that already owns it.
-2. Resolve the SeekServe packages and the [local media fork](external/media_kit/) from the **same checkout or commit**. For a Git consumer, use the [dependency block and automatic pinning command](docs/benchmarks/consumers.md#git-integration). Replace each `FULL_COMMIT_SHA` with the result of `git rev-list -n 1 v0.8.2` in the release checkout. Pub rejected the tag name in `ref` when it resolved a relative dependency to the underlying commit. Keep the same full commit ID for every package.
+2. Resolve the SeekServe packages and the [local media fork](external/media_kit/) from the **same checkout or commit**. For a Git consumer, use the [dependency block and automatic pinning command](docs/benchmarks/consumers.md#git-integration). Replace each `FULL_COMMIT_SHA` with the result of `git rev-list -n 1 v0.8.3` in the release checkout. Pub rejected the tag name in `ref` when it resolved a relative dependency to the underlying commit. Keep the same full commit ID for every package.
 3. After `WidgetsFlutterBinding.ensureInitialized()`, call `MediaKit.ensureInitialized()` once in `main`. Keep a single engine alive while navigating between episodes.
 4. Add the torrent, await metadata, select a video file, then pass the URL from `client.getStreamUrl(id, file.index)` to the widget above. Keep the engine alive while the widget uses the URL.
 
