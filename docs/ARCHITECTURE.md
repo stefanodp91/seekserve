@@ -70,6 +70,7 @@ SeekServeEngine (facade)
 | WrittenPieces | `std::mutex` | Alert thread writes, HTTP threads read; one for each torrent, found under `written_mu_` |
 | The engine's stream server | `std::mutex` | `http_server_mu_`: replaced at each start, read as a copy of the pointer (app #686) |
 | Start and stop of the servers | `std::mutex` | `lifecycle_mu_`: one at a time, taken before any other |
+| The choice of files | `std::mutex` | `choice_mu_`: one at a time, and none while the servers that start give the streams again; after `lifecycle_mu_`, before the shares' and the states' (app #702) |
 | Engine states/events | `std::mutex` | Separate mutexes for states_, event_cb_, the shares and the resume data |
 
 ## Data Flow

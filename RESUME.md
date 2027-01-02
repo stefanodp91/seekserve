@@ -6,6 +6,11 @@ register, roadmap) lives in the app repository, `obsidian-eclipse`, in
 
 ## The state on 2027-01-02 (0.9.0)
 
+**After 0.9.0, with no new number yet.** Three fixes ([changelog](CHANGELOG.md)), on the branch `fix/engine-rare-cases`, tried on the
+Mac alone: a choice of files while the servers start or a start with priority ends (app #702), the resume data whose answer was lost
+(app #701), and what the player tells of a web subtitle, of a file of audio alone and of the attempts of the video decoder (app #770). What the real
+mpv and ffmpeg say there is read in their sources, not seen.
+
 **What changes from 0.8.3.** The engine alone: a share with subtitles takes `{"shown_track": 2}` instead of lines (app #769), and that
 subtitle track of a Matroska file goes as the first and only default one, without new Clusters. Checked on the Mac with files made by
 ffmpeg, Cues at the end and in the head: every track chosen is the one a reader takes, audio and video are the same packets. Seen on a TV (Android 11) on 2027-01-02: each of three text tracks chosen is the one shown, also after a jump; tracks made
@@ -75,7 +80,7 @@ python3 -B tests/test_release_guide.py -v
 | 0.7.1, 2027-01-01 (the code of `da059cb`) | 457, 45, 55, 218, 46 | 453, 45, 55, 213, 46 |
 
 - At 0.9.0, offline: 461 unit, 45 disk, 56 C API and 218 integration tests. From 0.8.0 to 0.8.3 no native code changes: the figures are those of 0.7.1.
-- The player: 436 tests and `flutter analyze` clean at 0.8.3, the same at 0.9.0 (423 at 0.8.2, 414 at 0.8.1, 411 at 0.8.0, 408 at 0.7.0 and 0.7.1). They drive the whole widget with a player that is not mpv
+- The player: 451 tests and `flutter analyze` clean after app #770; 436 at 0.8.3, the same at 0.9.0 (423 at 0.8.2, 414 at 0.8.1, 411 at 0.8.0, 408 at 0.7.0 and 0.7.1). They drive the whole widget with a player that is not mpv
   (`test/support/fake_video.dart`): that mpv numbers the tracks as they come is known, not tested here.
 - `tsan`: the disk group alone, at `cae6ca7`, with no race. `WrittenPiecesQuotaTest.TheServersStartAgainWhileFilesEnd` shows
   the race of app #686 only there. `slim` and `tsan` were configured with nothing to download (vcpkg's local cache).
@@ -91,7 +96,12 @@ new number is in files that count as part of it.
 - App #592: `MultiFileTorrent.TheStatusSaysWhatEachWantedFileHas` failed rarely. It says more now when it fails; why it failed is not known.
 - App #277: the tests show the hole in the code, not the case seen on a phone. media_kit says nothing of a stop right after a
   pause (`isBufferingStateChangeAllowed`), so the player is not looked at then.
-- Lost alerts not covered: `file_completed_alert` (no event, no save of its own) and the answers with resume data.
+- Lost alerts not covered: `file_completed_alert` (no event, no save of its own).
+- After app #701: when the answers are lost, one asked before that waits for the disk counts for a new one, and the engine that closes then may
+  end one answer early. With more torrents than three times `alert_queue_size` (5000) the answers asked again could be lost again, without end.
+- After app #770: a web subtitle after a redirect is refused by another server, which the player does not know, and is told as an error of the
+  film; so is one on the film's own server. A software decoder that does not open halfway through a film, after the hardware one has failed, is taken for
+  one more attempt. A song with a cover whose audio is lost says nothing: for mpv the cover is a video, and it does not stop.
 - When the write of the last piece fails some seconds after the end, the one seeder, let go as redundant
   (`close_redundant_connections`), did not come back within 20 seconds, with no alert lost. Not looked into.
 - After patch `0020`: seeds that leave on their own when the whole torrent is here still wait at least 60 s, so a file deleted
