@@ -1153,6 +1153,11 @@ protected:
             return json::parse(engine_->get_status_json(held_with_)).value("alerts_dropped", 0) > 0;
         }));
         std::this_thread::sleep_for(200ms);
+        return lost_names();
+    }
+
+    // Of the output captured, the alerts the engine says it lost.
+    static std::set<std::string> lost_names() {
         const auto log = ::testing::internal::GetCapturedStdout();
         std::cout << log;
         const std::string said = "alerts lost:";
@@ -1317,6 +1322,16 @@ protected:
         config.session.resume_flush_timeout = 20s;  // not to be taken for a slow close
     }
 
+    // The film chosen and saved, with no piece there and nobody to give one.
+    void choose_with_no_piece() {
+        proxy_.limit_download(kPiece / 2);
+        add();
+        proxy_.limit_download(kPiece / 16);  // no piece asked already comes in time
+        seeder_->remove_torrent(seeder_->find_torrent(ti_->info_hashes().v1));
+        ASSERT_TRUE(engine_->set_wanted_files(id_, 0, -1));
+        ASSERT_TRUE(wait_for([&] { return saved_choice() == std::vector<bool>{true, false}; }));
+    }
+
     // Alerts held while every torrent is saved, and the answers lost.
     void lose_the_answers(const std::function<void()>& meanwhile = [] {}) {
         ASSERT_NO_FATAL_FAILURE(hold_alerts());
@@ -1354,15 +1369,31 @@ TEST_F(WrittenPiecesDroppedResumeDataTest, TheEngineDoesNotWaitForThemAsItCloses
 // For libtorrent what it answered is saved, and nothing is new after that. With
 // no piece there no flush asks again.
 TEST_F(WrittenPiecesDroppedResumeDataTest, WhatTheySaidIsSavedAllTheSame) {
-    proxy_.limit_download(kPiece / 2);
-    add();
-    seeder_->remove_torrent(seeder_->find_torrent(ti_->info_hashes().v1));
-    ASSERT_TRUE(engine_->set_wanted_files(id_, 0, -1));
-    ASSERT_TRUE(wait_for([&] { return saved_choice() == std::vector<bool>{true, false}; }));
+    ASSERT_NO_FATAL_FAILURE(choose_with_no_piece());
     ASSERT_NO_FATAL_FAILURE(
         lose_the_answers([&] { ASSERT_TRUE(engine_->set_wanted_files(id_, -1, 1)); }));
     ASSERT_TRUE(saved().empty());
     expect_a_quick_close();
+    EXPECT_EQ(saved_choice(), (std::vector<bool>{false, true}));
+}
+
+// Lost while the engine waits for them, with the last choice of files still on
+// its way to the disk: it closes as soon as that is there, and saved.
+TEST_F(WrittenPiecesDroppedResumeDataTest, LostAsItClosesTheyAreAskedAgainAfterTheDisk) {
+    ASSERT_NO_FATAL_FAILURE(choose_with_no_piece());
+    ASSERT_NO_FATAL_FAILURE(hold_alerts());
+    HeldWrite choice(HeldWrite::kPriorities);
+    ASSERT_TRUE(engine_->set_wanted_files(id_, -1, 1));
+    ASSERT_TRUE(wait_for([&] { return choice.reached(); }));
+    auto closed = close();
+    std::this_thread::sleep_for(500ms);  // asked, and the answers that need no disk lost
+    ::testing::internal::CaptureStdout();
+    let_alerts_go();
+    EXPECT_EQ(closed.wait_for(1s), std::future_status::timeout);
+    EXPECT_TRUE(lost_names().count(name<lt::save_resume_data_alert>()));
+    choice.let_go();
+    EXPECT_EQ(closed.wait_for(5s), std::future_status::ready);
+    closed.get();
     EXPECT_EQ(saved_choice(), (std::vector<bool>{false, true}));
 }
 

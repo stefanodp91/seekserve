@@ -338,7 +338,7 @@ void SeekServeEngine::wire_alerts() {
             if (auto found = sessions_->id_of(a.handle)) {
                 save_resume_answer(a.handle, *found, a.params);
             }
-            resume_data_answered();
+            resume_data_answered(a.timestamp());
         });
 
     // libtorrent has looked at the files of a torrent: the pieces it found
@@ -389,8 +389,8 @@ void SeekServeEngine::wire_alerts() {
 
     // Nothing changed since the last save, no metadata yet, torrent gone.
     sessions_->alert_dispatcher().on<lt::save_resume_data_failed_alert>(
-        [this](const lt::save_resume_data_failed_alert&) {
-            resume_data_answered();
+        [this](const lt::save_resume_data_failed_alert& a) {
+            resume_data_answered(a.timestamp());
         });
 }
 
@@ -1806,16 +1806,18 @@ void SeekServeEngine::request_resume_data(const lt::torrent_handle& handle,
     if (!even_if_unchanged) flags |= lt::torrent_handle::only_if_modified;
     if (after_the_disk) flags |= lt::torrent_handle::flush_disk_cache;
 
-    {
-        std::lock_guard lock(resume_mu_);
-        ++resume_pending_;
-    }
+    std::lock_guard lock(resume_mu_);
+    ask_resume_data(handle, flags);
+}
+
+void SeekServeEngine::ask_resume_data(const lt::torrent_handle& handle,
+                                      lt::resume_data_flags_t flags) {
     try {
         handle.save_resume_data(flags);
+        ++resume_pending_;
     } catch (const std::exception& e) {
         // The torrent left the session meanwhile: no alert will come.
         logger::debug("Engine: no resume data: {}", e.what());
-        resume_data_answered();
     }
 }
 
@@ -1953,9 +1955,10 @@ void SeekServeEngine::files_looked_at(const TorrentId& id) {
     unchecked_ids_.erase(id);
 }
 
-void SeekServeEngine::resume_data_answered() {
+void SeekServeEngine::resume_data_answered(lt::time_point when) {
     {
         std::lock_guard lock(resume_mu_);
+        if (when < resume_asked_again_) return;  // not one of those counted now
         if (resume_pending_ > 0) --resume_pending_;
     }
     resume_cv_.notify_all();

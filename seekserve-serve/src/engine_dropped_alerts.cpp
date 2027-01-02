@@ -1,11 +1,12 @@
 // What the engine reads again from libtorrent when alerts were lost (app
 // #595). Of those the queue had no room for only the type is known, so every
-// torrent is asked. Some have no answer to ask for: the event of a file that
-// was completed, and resume data that were asked for.
+// torrent is asked. One has no answer to ask for: the event of a file that was
+// completed.
 
 #include "seekserve/engine.hpp"
 
 #include <libtorrent/alert_types.hpp>
+#include <libtorrent/session.hpp>
 #include <libtorrent/torrent_info.hpp>
 #include <libtorrent/torrent_status.hpp>
 
@@ -68,6 +69,9 @@ void SeekServeEngine::make_up_for_lost_alerts(const lt::alerts_dropped_alert& a)
             logger::debug("Engine: torrent {} went while it was asked again: {}", id, e.what());
         }
     }
+    if (lost<lt::save_resume_data_alert, lt::save_resume_data_failed_alert>(a)) {
+        ask_again_for_resume_data();
+    }
 }
 
 void SeekServeEngine::make_up_for_lost_alerts(const lt::alerts_dropped_alert& a,
@@ -87,6 +91,30 @@ void SeekServeEngine::make_up_for_lost_alerts(const lt::alerts_dropped_alert& a,
         const bool checked = doubt_written(handle);
         if (checked && lost<lt::torrent_checked_alert>(a)) files_looked_at(id);
     }
+}
+
+// For libtorrent what it answered is saved, and nothing is new after that: asked
+// even if unchanged, and after the disk, where the last choice of files may be.
+//
+// The count goes to the new requests in one step, or the engine that closes
+// would find it at zero in between. What was asked before has its answer once
+// libtorrent answers a call made now. Not what waits for the disk: its answer
+// counts for a new one, and the close may end that one answer early.
+void SeekServeEngine::ask_again_for_resume_data() {
+    if (!config_.session.resume_data) return;
+    std::vector<lt::torrent_handle> handles;
+    for (const auto& id : sessions_->list_torrents()) handles.push_back(sessions_->get_handle(id));
+    {
+        std::lock_guard lock(resume_mu_);
+        (void)sessions_->session().is_paused();
+        resume_asked_again_ = lt::clock_type::now();
+        resume_pending_ = 0;
+        for (const auto& handle : handles) {
+            ask_resume_data(handle, lt::torrent_handle::save_info_dict |
+                                        lt::torrent_handle::flush_disk_cache);
+        }
+    }
+    resume_cv_.notify_all();  // no torrent, no answer
 }
 
 void SeekServeEngine::take_missed_metadata(const TorrentId& id, const lt::torrent_handle& handle) {
