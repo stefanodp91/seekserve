@@ -37,40 +37,86 @@ std::vector<std::uint8_t> new_track_entry(const SubtitleTrack& track, std::uint6
     return ebml::element(ebml::kTrackEntry, entry);
 }
 
-// The Tracks payload with the subtitle track as the first subtitle track and
-// the only default one: an existing one is no longer the default. A TV that
-// shows only the first subtitle track, when it is the default, shows none
-// of a film with subtitles of its own after which the new track comes (app
-// WORK-37 step 7c3, the TCL).
-std::vector<std::uint8_t> rebuilt_tracks(const std::vector<std::uint8_t>& tracks,
-                                         const SubtitleTrack& track, std::uint64_t& number) {
-    struct Entry {
-        ebml::Child child;
-        std::vector<ebml::Child> fields;
-        std::uint64_t type = 0;
-    };
-    std::vector<Entry> read;
-    std::unordered_set<std::uint64_t> uids;
-    number = 0;
+// A TrackEntry of a Tracks payload, with what this reads of it.
+struct TrackEntry {
+    ebml::Child child;
+    std::vector<ebml::Child> fields;
+    std::uint64_t type = 0;
+    std::uint64_t number = 0;
+    std::uint64_t uid = 0;
+};
+
+std::vector<TrackEntry> track_entries(const std::vector<std::uint8_t>& tracks) {
+    std::vector<TrackEntry> read;
     auto entries = ebml::children(tracks.data(), tracks.size());  // read, so never empty
     for (const auto& entry : entries.value_or(std::vector<ebml::Child>{})) {
         if (entry.id != ebml::kTrackEntry) continue;  // CRC-32, Void
         const auto* p = tracks.data() + entry.data;
         auto fields = ebml::children(p, entry.end - entry.data);
         if (!fields) continue;
-        Entry e{entry, *fields, 0};
+        TrackEntry e{entry, *fields};
         for (const auto& f : *fields) {
             auto v = ebml::read_uint(p + f.data, f.end - f.data).value_or(0);
-            if (f.id == ebml::kTrackNumber) number = std::max(number, v);
-            if (f.id == ebml::kTrackUid) uids.insert(v);
+            if (f.id == ebml::kTrackNumber) e.number = v;
+            if (f.id == ebml::kTrackUid) e.uid = v;
             if (f.id == ebml::kTrackType) e.type = v;
         }
         read.push_back(std::move(e));
     }
+    return read;
+}
+
+// The subtitle track of `entries` numbered `shown`, from one; nullptr without.
+const TrackEntry* subtitle_entry(const std::vector<TrackEntry>& entries, int shown) {
+    for (const auto& e : entries) {
+        if (e.type == ebml::kSubtitleTrackType && --shown == 0) return &e;
+    }
+    return nullptr;
+}
+
+// The TrackEntry `e` of `tracks`, the default one or not.
+std::vector<std::uint8_t> entry_with_default(const std::vector<std::uint8_t>& tracks,
+                                             const TrackEntry& e, bool is_default) {
+    const auto* p = tracks.data() + e.child.data;
+    std::vector<std::uint8_t> payload;
+    for (const auto& f : e.fields) {
+        if (f.id != ebml::kFlagDefault) payload.insert(payload.end(), p + f.start, p + f.end);
+    }
+    ebml::append(payload, ebml::uint_element(ebml::kFlagDefault, is_default ? 1 : 0));
+    return ebml::element(ebml::kTrackEntry, payload);
+}
+
+// The TrackEntry of a track of its own for `track`'s lines, and its number.
+std::vector<std::uint8_t> added_entry(const std::vector<TrackEntry>& entries,
+                                      const SubtitleTrack& track, std::uint64_t& number) {
+    std::unordered_set<std::uint64_t> uids;
+    number = 0;
+    for (const auto& e : entries) {
+        number = std::max(number, e.number);
+        uids.insert(e.uid);
+    }
     ++number;
     auto uid = kTrackUidBase + number;
     while (uids.count(uid)) ++uid;
-    auto added = new_track_entry(track, number, uid);
+    return new_track_entry(track, number, uid);
+}
+
+// The Tracks payload with the subtitle track of `track`, the new one or the
+// shown one, as the first subtitle track and the only default one: another
+// is no longer the default. A TV that shows only the first subtitle track,
+// when it is the default, shows none of a film with subtitles of its own
+// after which the new track comes (app WORK-37 step 7c3, the TCL).
+std::vector<std::uint8_t> rebuilt_tracks(const std::vector<std::uint8_t>& tracks,
+                                         const SubtitleTrack& track, std::uint64_t& number) {
+    const auto read = track_entries(tracks);
+    const auto* shown = subtitle_entry(read, track.shown_track);
+    std::vector<std::uint8_t> first;
+    if (shown) {
+        number = shown->number;
+        first = entry_with_default(tracks, *shown, true);
+    } else {
+        first = added_entry(read, track, number);
+    }
 
     std::vector<std::uint8_t> out;
     bool placed = false;
@@ -80,18 +126,12 @@ std::vector<std::uint8_t> rebuilt_tracks(const std::vector<std::uint8_t>& tracks
             continue;
         }
         if (!placed) {
-            ebml::append(out, added);
+            ebml::append(out, first);
             placed = true;
         }
-        const auto* p = tracks.data() + e.child.data;
-        std::vector<std::uint8_t> payload;
-        for (const auto& f : e.fields) {
-            if (f.id != ebml::kFlagDefault) payload.insert(payload.end(), p + f.start, p + f.end);
-        }
-        ebml::append(payload, ebml::uint_element(ebml::kFlagDefault, 0));
-        ebml::append(out, ebml::element(ebml::kTrackEntry, payload));
+        if (&e != shown) ebml::append(out, entry_with_default(tracks, e, false));
     }
-    if (!placed) ebml::append(out, added);
+    if (!placed) ebml::append(out, first);
     return out;
 }
 
@@ -319,6 +359,10 @@ std::size_t MkvSubtitleLayout::piece_at(std::int64_t offset) const {
     if (it == pieces.begin()) return pieces.size();
     --it;
     return offset < it->at + it->length ? static_cast<std::size_t>(it - pieces.begin()) : pieces.size();
+}
+
+bool has_subtitle_track(const MkvStructure& structure, int shown) {
+    return shown > 0 && subtitle_entry(track_entries(structure.tracks), shown) != nullptr;
 }
 
 MkvSubtitleLayout build_mkv_subtitle_layout(const MkvStructure& structure, const SubtitleTrack& track) {

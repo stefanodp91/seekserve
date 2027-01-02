@@ -57,8 +57,13 @@ Result<void> MkvSubtitleSource::prepare(std::chrono::milliseconds wait,
     std::shared_ptr<const RebuiltFile> built = rebuilt.value();
     SubtitleShareState state = SubtitleShareState::ready;
     if (built) {
-        logger::info("MkvSubtitleSource: {} subtitle lines in a file of {} bytes{}", track_->cues.size(),
-                     built->size(), from_mp4 ? ", from an MP4" : "");
+        if (track_->shown_track > 0) {
+            logger::info("MkvSubtitleSource: subtitle track {} of the file shown, {} bytes",
+                         track_->shown_track, built->size());
+        } else {
+            logger::info("MkvSubtitleSource: {} subtitle lines in a file of {} bytes{}", track_->cues.size(),
+                         built->size(), from_mp4 ? ", from an MP4" : "");
+        }
     } else {
         built = std::make_shared<const PieceListFile>(passthrough_layout(inner_->file_size()));
         state = SubtitleShareState::unsupported;
@@ -86,6 +91,10 @@ Result<std::shared_ptr<const RebuiltFile>> MkvSubtitleSource::rebuild(const MkvR
                                                                        bool& from_mp4) {
     auto structure = read_mkv_structure(read, inner_->file_size(), why);
     if (structure) {
+        if (track_->shown_track > 0 && !has_subtitle_track(structure.value(), track_->shown_track)) {
+            why = "no such subtitle track";
+            return std::shared_ptr<const RebuiltFile>();
+        }
         return std::shared_ptr<const RebuiltFile>(
             std::make_shared<const PieceListFile>(build_mkv_subtitle_layout(structure.value(), *track_)));
     }
@@ -96,6 +105,10 @@ Result<std::shared_ptr<const RebuiltFile>> MkvSubtitleSource::rebuild(const MkvR
     if (!mp4) {
         if (mp4.error() != make_error_code(errc::invalid_argument)) return mp4.error();
         if (why == "not an MP4 file") why = "neither a Matroska nor an MP4 file";
+        return std::shared_ptr<const RebuiltFile>();
+    }
+    if (track_->shown_track > 0) {  // its own tracks do not come along
+        why = "the subtitle tracks of an MP4";
         return std::shared_ptr<const RebuiltFile>();
     }
     auto file = Mp4MkvFile::build(std::move(mp4).value(), *track_, why);

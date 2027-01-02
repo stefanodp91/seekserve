@@ -25,7 +25,8 @@ enum class SubtitleShareState {
 /// (MkvSubtitleLayout), or the index of an MP4 and lays out a Matroska file
 /// from it (Mp4MkvFile, step 7d); every read then comes from `inner` and
 /// from the new bytes. A file that cannot be rebuilt (neither, no Cues, a
-/// fragmented MP4…) is served as it is, and state() says so.
+/// fragmented MP4…), or without the track to show, is served as it is, and
+/// state() says so.
 class MkvSubtitleSource final : public StreamSource {
 public:
     MkvSubtitleSource(std::shared_ptr<StreamSource> inner, std::shared_ptr<const SubtitleTrack> track);

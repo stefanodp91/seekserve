@@ -101,6 +101,20 @@ TEST(SubtitleTrackCheck, KeepsGoodLinesInOrderAndRefusesTheRest) {
     EXPECT_TRUE(refused(SubtitleTrack{"ita", "", {{0, 1000, std::string(3000, 'x')}}}));
 }
 
+TEST(SubtitleTrackCheck, ATrackOfTheFileComesWithoutLines) {
+    auto shown = [](int track, std::vector<SubtitleCue> cues) {
+        SubtitleTrack t;
+        t.shown_track = track;
+        t.cues = std::move(cues);
+        return checked_subtitle_track(std::move(t));
+    };
+    ASSERT_TRUE(shown(2, {}));
+    EXPECT_EQ(shown(2, {}).value().shown_track, 2);
+    EXPECT_FALSE(shown(2, {{0, 1000, "x"}})) << "the lines or the track, not both";
+    EXPECT_FALSE(shown(-1, {}));
+    EXPECT_FALSE(shown(0, {})) << "neither";
+}
+
 TEST(MkvStructure, AFileOfFfmpegHasItsHeadItsClustersAndItsCuesAfterThem) {
     auto file = read_file(fixture());
     ASSERT_FALSE(file.empty());
@@ -217,6 +231,69 @@ TEST(MkvSubtitleLayout, TheVideoIsCopiedAndTheLinesAreThereAtTheirTimes) {
         EXPECT_EQ(got[i].duration, 1500);
         EXPECT_EQ(got[i].data, track.cues[i].text);
     }
+}
+
+// The number and the default flag of every subtitle track, in order.
+std::vector<std::pair<std::uint64_t, std::uint64_t>> subtitle_tracks(const MkvStructure& s) {
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> out;
+    auto entries = ebml::children(s.tracks.data(), s.tracks.size());
+    for (const auto& e : entries.value()) {
+        if (e.id != ebml::kTrackEntry) continue;
+        const auto* p = s.tracks.data() + e.data;
+        std::uint64_t type = 0, number = 0, def = 1;
+        auto fields = ebml::children(p, e.end - e.data);
+        for (const auto& f : fields.value()) {
+            if (f.id == ebml::kTrackType) type = *ebml::read_uint(p + f.data, f.end - f.data);
+            if (f.id == ebml::kTrackNumber) number = *ebml::read_uint(p + f.data, f.end - f.data);
+            if (f.id == ebml::kFlagDefault) def = *ebml::read_uint(p + f.data, f.end - f.data);
+        }
+        if (type == ebml::kSubtitleTrackType) out.emplace_back(number, def);
+    }
+    return out;
+}
+
+// A track of the film chosen for a TV that shows only the first subtitle
+// track, when it is the default: it goes first, with the number its blocks
+// have, and the Clusters stay as they are (app #769).
+TEST(MkvSubtitleLayout, AShownTrackOfTheFileIsTheFirstAndTheOnlyDefault) {
+    Synthetic with;
+    with.with_subtitles = true;
+    with.more_subtitles = 2;
+    with.extra_tracks = 1;
+    for (bool front : {false, true}) {
+        with.cues_in_head = with.with_crc = front;
+        auto file = synthetic_mkv(with);
+        std::string why;
+        auto before = read_mkv_structure(reader_of(file), static_cast<std::int64_t>(file.size()), why).value();
+        SubtitleTrack third;
+        third.shown_track = 3;
+        ASSERT_TRUE(has_subtitle_track(before, 3));
+        auto r = rebuild(file, checked_subtitle_track(third).value());
+
+        using Tracks = std::vector<std::pair<std::uint64_t, std::uint64_t>>;
+        EXPECT_EQ(subtitle_tracks(r.structure), (Tracks{{4, 1}, {2, 0}, {3, 0}}));
+        EXPECT_EQ(r.track, 4u);
+        auto old = clusters_of(file, before);
+        ASSERT_EQ(r.clusters.size(), old.size()) << "no Cluster of ours";
+        for (std::size_t i = 0; i < old.size(); ++i) EXPECT_EQ(r.clusters[i].bytes, old[i].bytes);
+        ASSERT_EQ(r.structure.cues.size(), before.cues.size());
+        for (const auto& cue : r.structure.cues) {
+            auto h = ebml::read_header(r.file.data() + cue.positions.front().cluster, 12);
+            EXPECT_EQ(h->id, ebml::kCluster);
+        }
+    }
+}
+
+TEST(MkvSubtitleLayout, OnlyTheSubtitleTracksOfTheFileAreCounted) {
+    Synthetic with;
+    with.with_subtitles = true;
+    with.extra_tracks = 3;
+    auto file = synthetic_mkv(with);
+    std::string why;
+    auto s = read_mkv_structure(reader_of(file), static_cast<std::int64_t>(file.size()), why).value();
+    EXPECT_TRUE(has_subtitle_track(s, 1));
+    EXPECT_FALSE(has_subtitle_track(s, 2));
+    EXPECT_FALSE(has_subtitle_track(s, 0));
 }
 
 // A TV that shows only the first subtitle track of the file, and only when

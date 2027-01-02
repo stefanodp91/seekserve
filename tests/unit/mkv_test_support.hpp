@@ -90,6 +90,7 @@ struct Synthetic {
     int clusters = 4;
     std::int64_t cluster_ms = 2000;
     bool with_subtitles = false;
+    int more_subtitles = 0;  // after that one, numbered from 3, none a default
     bool cues_in_head = false;
     bool with_cues = true;
     bool with_crc = false;
@@ -114,6 +115,14 @@ inline Bytes synthetic_mkv(const Synthetic& o) {
         append(sub, uint_element(kTrackUid, 12));
         append(sub, uint_element(kTrackType, kSubtitleTrackType));
         append(sub, uint_element(kFlagDefault, 1));
+        append(sub, string_element(kCodecId, "S_TEXT/UTF8"));
+        append(tracks, element(kTrackEntry, sub));
+    }
+    for (int i = 0; i < o.more_subtitles; ++i) {
+        Bytes sub = uint_element(kTrackNumber, static_cast<std::uint64_t>(3 + i));
+        append(sub, uint_element(kTrackUid, static_cast<std::uint64_t>(20 + i)));
+        append(sub, uint_element(kTrackType, kSubtitleTrackType));
+        append(sub, uint_element(kFlagDefault, 0));
         append(sub, string_element(kCodecId, "S_TEXT/UTF8"));
         append(tracks, element(kTrackEntry, sub));
     }

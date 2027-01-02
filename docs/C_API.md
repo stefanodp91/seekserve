@@ -263,7 +263,8 @@ ss_error_t ss_open_file_share(SeekServeEngine* engine, const char* file_path,
                               const char* bind_address, const char* peer_address,
                               char** out_json);
 
-// The two above with subtitles put into the file
+// The two above with subtitles put into the file, or with a subtitle track of a
+// Matroska file made the first and only default one: {"shown_track": 2}
 ss_error_t ss_open_share_with_subtitles(SeekServeEngine* engine, const char* torrent_id,
                                         int32_t file_index, const char* bind_address,
                                         const char* peer_address,

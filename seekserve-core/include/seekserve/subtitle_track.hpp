@@ -19,11 +19,14 @@ struct SubtitleCue {
 
 /// The subtitles a TV share puts into the video it serves, as a text track
 /// (`S_TEXT/UTF8`) that is the default one: a TV that reads only the
-/// subtitles inside the file then shows them (app DEC-618).
+/// subtitles inside the file then shows them (app DEC-618). Or, without
+/// lines, which subtitle track of the file is to be that one: `shown_track`,
+/// counted from one in file order, pictures too (app #769).
 struct SubtitleTrack {
     std::string language;  // ISO 639-2, three letters; empty for "und"
     std::string name;
     std::vector<SubtitleCue> cues;
+    int shown_track = 0;  // 0: the lines
 };
 
 /// The limits of a subtitle track: a film's file has a few thousand lines.
@@ -35,8 +38,8 @@ struct SubtitleLimits {
     static constexpr std::int64_t kMaxTimeMs = 48LL * 3600 * 1000;
 };
 
-// `track` with its lines in order of start, once checked: no line, a line
-// with no text, an end not after its start, a time out of range, text that
+// `track` with its lines in order of start, once checked: no line (without a
+// shown track; with one, any), a line with no text, an end not after its start, a time out of range, text that
 // is not UTF-8 or holds a NUL, a language that is not three ASCII letters,
 // or anything over SubtitleLimits are errc::invalid_argument. An empty
 // language becomes "und".

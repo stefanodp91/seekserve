@@ -33,7 +33,8 @@ bool is_utf8_text(const std::string& text) {
 
 Result<SubtitleTrack> checked_subtitle_track(SubtitleTrack track) {
     const auto invalid = make_error_code(errc::invalid_argument);
-    if (track.cues.empty() || track.cues.size() > SubtitleLimits::kMaxCues) return invalid;
+    if (track.shown_track < 0 || track.cues.empty() == (track.shown_track == 0)) return invalid;
+    if (track.cues.size() > SubtitleLimits::kMaxCues) return invalid;
 
     if (track.language.empty()) track.language = "und";
     if (track.language.size() != 3 ||

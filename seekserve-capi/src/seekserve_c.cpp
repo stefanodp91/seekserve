@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstring>
+#include <limits>
 #include <string>
 #include <utility>
 
@@ -326,8 +327,17 @@ static std::shared_ptr<const seekserve::SubtitleTrack> parse_subtitles(const cha
         if (!j["name"].is_string()) return nullptr;
         track.name = j["name"].get<std::string>();
     }
-    if (!j.contains("cues") || !j["cues"].is_array()) return nullptr;
-    for (const auto& cue : j["cues"]) {
+    if (j.contains("shown_track")) {
+        const auto& shown = j["shown_track"];
+        if (!shown.is_number_integer()) return nullptr;
+        auto number = shown.get<std::int64_t>();
+        if (number < 1 || number > std::numeric_limits<int>::max()) return nullptr;
+        track.shown_track = static_cast<int>(number);
+    }
+    if (!j.contains("cues") && track.shown_track == 0) return nullptr;
+    const auto cues = j.value("cues", json::array());
+    if (!cues.is_array()) return nullptr;
+    for (const auto& cue : cues) {
         if (!cue.is_object() || !cue.contains("start_ms") || !cue.contains("end_ms") ||
             !cue.contains("text") || !cue["start_ms"].is_number_integer() ||
             !cue["end_ms"].is_number_integer() || !cue["text"].is_string()) {

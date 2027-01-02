@@ -240,6 +240,23 @@ TEST(MkvSubtitleSource, AFragmentedMp4IsServedAsItIs) {
     EXPECT_EQ(read_all(source, 9000), file);
 }
 
+// A track of the film that is not there, or of an MP4, whose own tracks do not
+// come along, leaves the file as it is and says so (app #769).
+TEST(MkvSubtitleSource, AShownTrackThatCannotBeShownLeavesTheFileAsItIs) {
+    SubtitleTrack shown;
+    shown.shown_track = 9;
+    auto track = std::make_shared<const SubtitleTrack>(checked_subtitle_track(shown).value());
+    for (const auto& [file, reason] : {std::pair{fixture(), "no such subtitle track"},
+                                       std::pair{mp4_fixture(), "the subtitle tracks of an MP4"}}) {
+        MkvSubtitleSource source(std::make_shared<PieceSource>(file), track);
+        ASSERT_TRUE(source.prepare(0ms));
+        EXPECT_EQ(source.state(), SubtitleShareState::unsupported);
+        EXPECT_EQ(source.reason(), reason);
+        EXPECT_FALSE(source.content_type());
+        EXPECT_EQ(read_all(source, 9000), file);
+    }
+}
+
 TEST(MkvSubtitleSource, CancellingStopsItAndTheSourceItWraps) {
     auto inner = std::make_shared<PieceSource>(fixture());
     MkvSubtitleSource source(inner, some_lines());

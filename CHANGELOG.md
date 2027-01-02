@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added — A subtitle track of the film for a device that shows only the default one (app #769)
+
+- `ss_open_share_with_subtitles` and `ss_open_file_share_with_subtitles` take `{"shown_track": 2}` instead of `cues`: that
+  subtitle track of a Matroska file, counted from one in file order, goes as the first and the only default one. No line is added
+  and the video is copied as it is. Of an MP4, or when there is no such track, the file goes as it is and
+  `ss_get_share_subtitles` says why.
+
 ## 0.8.3 - 2027-01-02
 
 ### Fixed

@@ -1195,11 +1195,37 @@ TEST_F(CApiTest, FileShareWithSubtitlesRefusesMissingArgumentsAndBadLines) {
     for (const char* bad : {"{", "[]", R"({"cues":[]})", R"({"cues":[{"start_ms":0,"end_ms":1000}]})",
                             R"({"cues":[{"start_ms":"0","end_ms":1000,"text":"a"}]})",
                             R"({"cues":[{"start_ms":900,"end_ms":100,"text":"a"}]})",
-                            R"({"language":"italiano","cues":[{"start_ms":0,"end_ms":1000,"text":"a"}]})"}) {
+                            R"({"language":"italiano","cues":[{"start_ms":0,"end_ms":1000,"text":"a"}]})",
+                            R"({"shown_track":0})", R"({"shown_track":"2"})", R"({"shown_track":4294967297})",
+                            R"({"shown_track":2,"cues":[{"start_ms":0,"end_ms":1000,"text":"a"}]})"}) {
         EXPECT_EQ(ss_open_file_share_with_subtitles(real, film.c_str(), "127.0.0.1", "127.0.0.1", bad, &json),
                   SS_ERR_INVALID_ARG) << bad;
     }
     ss_engine_destroy(real);
+}
+
+// A track of the film instead of lines (app #769): the film has none, and the
+// share says so.
+TEST_F(CApiTest, AFileShareWithAShownTrackLooksForItInTheFile) {
+    auto config = make_config();
+    SeekServeEngine* engine = ss_engine_create(config.c_str());
+    ASSERT_NE(engine, nullptr);
+    uint16_t port = 0;
+    ASSERT_EQ(ss_start_server(engine, 0, &port), SS_OK);
+    auto film = tmp_dir_ + "/film.mkv";
+    std::filesystem::copy_file(std::string(SEEKSERVE_FIXTURE_DIR) + "/subtitles_base.mkv", film);
+
+    char* out = nullptr;
+    ASSERT_EQ(ss_open_file_share_with_subtitles(engine, film.c_str(), "127.0.0.1", "127.0.0.1",
+                                                R"({"shown_track":2})", &out), SS_OK);
+    auto share_id = nlohmann::json::parse(out)["share_id"].get<std::string>();
+    ss_free_string(out);
+    ASSERT_EQ(ss_get_share_subtitles(engine, share_id.c_str(), &out), SS_OK);
+    auto state = nlohmann::json::parse(out);
+    ss_free_string(out);
+    EXPECT_EQ(state["state"], "unsupported");
+    EXPECT_EQ(state["reason"], "no such subtitle track");
+    ss_engine_destroy(engine);
 }
 
 // A file in the save path that is no Matroska: the share opens and, asked,

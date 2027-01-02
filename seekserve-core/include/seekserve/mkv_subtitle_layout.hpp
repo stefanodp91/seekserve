@@ -24,7 +24,8 @@ struct MkvPiece {
 /// subtitle lines before each Cluster the Cues name, a new default text
 /// track, and the SeekHead, Cues and Segment size rewritten. Its size and
 /// the place of every byte are known before any Cluster is read, so a TV can
-/// ask for any range and jump.
+/// ask for any range and jump. With a shown track of the file (app #769) there
+/// are no lines: that track is the first subtitle track and the default one.
 struct MkvSubtitleLayout {
     std::vector<MkvPiece> pieces;  // in order, without gaps
     std::int64_t size = 0;
@@ -34,7 +35,12 @@ struct MkvSubtitleLayout {
     std::size_t piece_at(std::int64_t offset) const;
 };
 
-// The rebuilt file for `structure` and the checked `track`.
+// Whether `structure` has a subtitle track numbered `shown`, counted from one
+// in file order (SubtitleTrack::shown_track).
+bool has_subtitle_track(const MkvStructure& structure, int shown);
+
+// The rebuilt file for `structure` and the checked `track`, whose shown track,
+// if it has one, is in the file (has_subtitle_track).
 MkvSubtitleLayout build_mkv_subtitle_layout(const MkvStructure& structure,
                                             const SubtitleTrack& track);
 

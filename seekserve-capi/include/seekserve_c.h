@@ -349,7 +349,10 @@ ss_error_t ss_open_file_share(SeekServeEngine* engine,
  * "end_ms": 2000, "text": "…"}, …]}: the language is three ASCII letters
  * (optional, "und"), the name optional; at least one cue, each with an end
  * after its start and UTF-8 text without NUL, at most 20000 cues of 2048
- * bytes each and 4 MiB in all. Anything else is SS_ERR_INVALID_ARG, before
+ * bytes each and 4 MiB in all. Or {"shown_track": 2} without cues: the second
+ * subtitle track inside the file, counted from one in file order, pictures
+ * too, goes as the first and the only default one (app #769), for a Matroska
+ * file alone. Anything else is SS_ERR_INVALID_ARG, before
  * anything opens; otherwise as ss_open_share and ss_open_file_share. */
 __attribute__((visibility("default")))
 ss_error_t ss_open_share_with_subtitles(SeekServeEngine* engine,
