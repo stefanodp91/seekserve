@@ -6,11 +6,13 @@ register, roadmap) lives in the app repository, `obsidian-eclipse`, in
 
 ## The state on 2027-01-02 (0.9.0)
 
-**After 0.9.0, with no new number yet.** Four fixes ([changelog](CHANGELOG.md)), on the branch `fix/engine-rare-cases`, tried on the
+**After 0.9.0, with no new number yet.** Four fixes ([changelog](CHANGELOG.md)), tried on the
 Mac alone: a choice of files while the servers start or a start with priority ends (app #702), the resume data whose answer was lost
 (app #701), and what the player tells of a web subtitle, of a file of audio alone and of the attempts of the video decoder (app #770). What the real
 mpv and ffmpeg say there is read in their sources, not seen. The fourth is a patch to libtorrent, `0021`: the seeds let go at the end come
-back (app #692). An app with `share_when_finished` off, such as ours, did not have that fault. To go back to a commit without it:
+back (app #692). With `share_when_finished` off, as in our app, the tests pass without it too: a torrent that has finished looks for
+nobody, and its list of peers does not learn that it has. Not when the list is full (3000 peers, `max_peerlist_size`): one more peer heard
+of then tells it (`erase_peers`), so the fault could be there too; read in the code, not tried. To go back to a commit without it:
 `git -C extern/libtorrent checkout -- .`, then configure.
 
 **What changes from 0.8.3.** The engine alone: a share with subtitles takes `{"shown_track": 2}` instead of lines (app #769), and that
@@ -81,11 +83,12 @@ python3 -B tests/test_release_guide.py -v
 | 0.7.0, 2026-12-30 (the code of `18ccc23`) | 450, 45, 55, 214, 46 | 446, 45, 55, 209, 46 |
 | 0.7.1, 2027-01-01 (the code of `da059cb`) | 457, 45, 55, 218, 46 | 453, 45, 55, 213, 46 |
 
-- At 0.9.0, offline: 461 unit, 45 disk, 56 C API and 218 integration tests. With patch `0021`, on 2027-01-02: 461, 50, 56, 221 and 46 pending
-  write in `debug`; 457 and one skipped, 50, 56, 216 and 46 in `slim`. From 0.8.0 to 0.8.3 no native code changes: the figures are those of 0.7.1.
-- The player: 451 tests and `flutter analyze` clean after app #770; 436 at 0.8.3, the same at 0.9.0 (423 at 0.8.2, 414 at 0.8.1, 411 at 0.8.0, 408 at 0.7.0 and 0.7.1). They drive the whole widget with a player that is not mpv
+- At 0.9.0, offline: 461 unit, 45 disk, 56 C API and 218 integration tests. After the four fixes, on 2027-01-02: 465, 53, 56, 221 and 46
+  pending write in `debug`; 461 and one skipped, 53, 56, 216 and 46 in `slim`. From 0.8.0 to 0.8.3 no native code changes: the figures are those of 0.7.1.
+- The player: 454 tests and `flutter analyze` clean after app #770; 436 at 0.8.3, the same at 0.9.0 (423 at 0.8.2, 414 at 0.8.1, 411 at 0.8.0, 408 at 0.7.0 and 0.7.1). They drive the whole widget with a player that is not mpv
   (`test/support/fake_video.dart`): that mpv numbers the tracks as they come is known, not tested here.
-- `tsan`: the disk group alone, at `cae6ca7`, with no race. `WrittenPiecesQuotaTest.TheServersStartAgainWhileFilesEnd` shows
+- `tsan`: the disk group and, of the integration one, `EngineStreaming*:EngineShare*:EngineFileShare*:EngineResumeData*`, 53 and 63 tests after
+  the four fixes, with no warning; before, the disk group alone, at `cae6ca7`, with no race. `WrittenPiecesQuotaTest.TheServersStartAgainWhileFilesEnd` shows
   the race of app #686 only there. `slim` and `tsan` were configured with nothing to download (vcpkg's local cache).
 - The tests of `0021` fail without it. `MultiFileTorrent.TheSeederLetGoAtTheEndComesBackForTheNextFile` was
   `WithEveryWantedPieceThereTheSeederIsLetGo`, which took the fault for what libtorrent does.
@@ -102,11 +105,12 @@ new number is in files that count as part of it.
 - App #277: the tests show the hole in the code, not the case seen on a phone. media_kit says nothing of a stop right after a
   pause (`isBufferingStateChangeAllowed`), so the player is not looked at then.
 - Lost alerts not covered: `file_completed_alert` (no event, no save of its own).
-- After app #701: when the answers are lost, one asked before that waits for the disk counts for a new one, and the engine that closes then may
-  end one answer early. With more torrents than three times `alert_queue_size` (5000) the answers asked again could be lost again, without end.
+- After app #701: when the answers are lost, one asked before that waits for the disk may count for the new one of its torrent if it has the data,
+  which are all there as they are by then; "nothing new" does not count (`ResumeRequests`). With more torrents than three times `alert_queue_size` (5000) the answers asked again could be lost again, without end.
 - After app #770: a web subtitle after a redirect is refused by another server, which the player does not know, and is told as an error of the
   film; so is one on the film's own server. A software decoder that does not open halfway through a film, after the hardware one has failed, is taken for
-  one more attempt. A song with a cover whose audio is lost says nothing: for mpv the cover is a video, and it does not stop.
+  one more attempt. A song with a cover whose audio is lost says nothing while it goes on: for mpv the cover is a video, and it does not stop. The
+  error comes if it ends without having gone on.
 - After patch `0020`: seeds that leave on their own when the whole torrent is here still wait at least 60 s, so a file deleted
   and wanted again within a minute of the end waits for them (that minute alone since `0021`, no longer until another peer is known:
   read in the code, not tried); the queue's own pause still makes its peers wait; a peer that hears late of the old connection's
