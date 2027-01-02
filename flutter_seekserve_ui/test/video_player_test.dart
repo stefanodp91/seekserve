@@ -1134,6 +1134,55 @@ void main() {
       await leave(tester);
     });
 
+    Future<void> loadsASongWithACover(WidgetTester tester) async {
+      await show(tester, onError: told.add);
+      mpv().loads(audio: _audio, video: const [VideoTrack('1', 'Cover', null, albumart: true)]);
+      await tester.pump(FakeMpv.opening);
+    }
+
+    Future<void> goesOn(WidgetTester tester) async {
+      for (final second in [1, 2, 3]) {
+        mpv().saysPosition(Duration(minutes: 1, seconds: second));
+        await tester.pump();
+      }
+    }
+
+    // mpv does not stop: it has the cover.
+    testWidgets('not at the end of a song heard with another track', (tester) async {
+      await loadsASongWithACover(tester);
+      mpv().saysDecoderError('ad', noDecoder);
+      await tester.pump();
+      await mpv().setAudioTrack(_audio[1]);
+      await goesOn(tester);
+      mpv().ends();
+      await tester.pump();
+      expect(controls.error.value, isNull);
+      expect(told, isEmpty);
+      await leave(tester);
+    });
+
+    testWidgets('when the other track fails too', (tester) async {
+      await loadsASongWithACover(tester);
+      mpv().saysDecoderError('ad', noDecoder);
+      await goesOn(tester);
+      mpv().saysFatal(noConversion, prefix: 'af');
+      mpv().ends();
+      await tester.pump();
+      expect(told, [noConversion]);
+      await leave(tester);
+    });
+
+    testWidgets('halfway, with the last point it was at said after', (tester) async {
+      await loadsTheAudioAlone(tester);
+      await goesOn(tester);
+      mpv().saysDecoderError('ad', noDecoder);
+      mpv().saysPosition(const Duration(minutes: 1, seconds: 4));
+      mpv().stops();
+      await tester.pump();
+      expect(told, [noDecoder]);
+      await leave(tester);
+    });
+
     testWidgets('not when it is the video that cannot be converted', (tester) async {
       await loadsTheAudioAlone(tester);
       mpv().saysFatal(noConversion, prefix: 'vf');

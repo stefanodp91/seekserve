@@ -1,5 +1,6 @@
 import 'package:media_kit/media_kit.dart';
 
+import 'ss_player_recovery.dart';
 import 'ss_strings.dart';
 import 'ss_subtitle_choice.dart';
 
@@ -8,9 +9,12 @@ import 'ss_subtitle_choice.dart';
 ///
 /// A file may list its audio before its video: the error waits until mpv has
 /// stopped, which is when it lists no track any more, and goes with the first
-/// video listed. The log and the tracks come by two roads, in any order.
+/// video listed. The log and the tracks come by two roads, in any order. It
+/// goes also when the file moves on: with a cover mpv does not stop, and
+/// another track may be heard.
 class SsSoundOver {
   String? _said;
+  final _movesOn = SsPlayerRecovery();
   bool _loaded = false;
   bool _stopped = false;
   bool _told = false;
@@ -24,6 +28,7 @@ class SsSoundOver {
   String? heard(PlayerLog log) {
     if (_hasVideo || !ssIsSoundOver(log)) return null;
     _said ??= log.text;
+    _movesOn.failed();
     return _stopped ? _tell() : null;
   }
 
@@ -38,6 +43,11 @@ class SsSoundOver {
     _hasVideo = ssHasVideo(tracks);
     if (_hasVideo) _said = null;
     return null;
+  }
+
+  /// The player is at [position].
+  void moved(Duration position) {
+    if (_movesOn.moved(position)) _said = null;
   }
 
   /// Somebody tells that the file stopped: false when it was already told.

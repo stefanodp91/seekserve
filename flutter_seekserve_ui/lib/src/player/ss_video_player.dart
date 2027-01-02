@@ -487,6 +487,7 @@ class _SsVideoPlayerState extends State<SsVideoPlayer>
     player.stream.duration.listen(timeline.heardDuration);
     timeline.positions.listen((p) {
       positions?.update(position: p);
+      if (current()) _sound.moved(p);
       // The video moved on after an error: the error was not the end of
       // it (app BUG-279).
       if (_recovery.moved(p)) _gotOver();
