@@ -4,9 +4,14 @@ Handoff notes for the work branch, `dev` (until 2026-09-25 `chore/resume-build-r
 register, roadmap) lives in the app repository, `obsidian-eclipse`, in
 `docs/wiki/analyses/resume-guide.md`.
 
-## The state on 2027-01-02 (0.8.3)
+## The state on 2027-01-02 (0.9.0)
 
-**What changes from 0.8.2.** The player alone: a file of subtitles that does not open and an audio device that fails are
+**What changes from 0.8.3.** The engine alone: a share with subtitles takes `{"shown_track": 2}` instead of lines (app #769), and that
+subtitle track of a Matroska file goes as the first and only default one, without new Clusters. Checked on the Mac with files made by
+ffmpeg, Cues at the end and in the head: every track chosen is the one a reader takes, audio and video are the same packets. Not seen on a TV yet; tracks made
+of pictures go the same way, and whether a TV draws them is not known.
+
+**What changed in 0.8.3 from 0.8.2.** The player alone: a file of subtitles that does not open and an audio device that fails are
 no error of the film, and a video that loses its output is one (app #768). Seen on 2027-01-02 on an emulator (Android 17) and on a phone
 (Android 16, hardware decoding) with the real mpv, a case at a time: a subtitle that is not there, on the web and on disk, one that is not text, the sound taken away from a film and
 from a file of audio alone, and the output taken away from a film that was playing.
@@ -41,7 +46,7 @@ server still answering after them.
 - C API: `ss_get_share_activity`; the keys `request_log_per_minute` and `delete_wait_timeout_ms`.
 
 **Branches and publication.** Work is on `dev`, in `stefanodp91/seekserve` (`origin`). Everything up to `e82f65f` (0.8.2) is published,
-0.8.3 is not yet. The commit that writes a new number in `CMakeLists.txt` is the last of its version: once `dev` is pushed,
+0.8.3 and 0.9.0 are not yet. The commit that writes a new number in `CMakeLists.txt` is the last of its version: once `dev` is pushed,
 `.github/workflows/tag.yml` puts the tag on it ("Publishing order" below). `upstream` (`mapo80/seekserve`) had stopped
 at 0.6.0 (`354421f`) when it was last fetched, so the tag is in `origin` alone; `main` is not touched.
 
@@ -69,15 +74,15 @@ python3 -B tests/test_release_guide.py -v
 | 0.7.0, 2026-12-30 (the code of `18ccc23`) | 450, 45, 55, 214, 46 | 446, 45, 55, 209, 46 |
 | 0.7.1, 2027-01-01 (the code of `da059cb`) | 457, 45, 55, 218, 46 | 453, 45, 55, 213, 46 |
 
-- From 0.8.0 to 0.8.3 no native code changes: the figures are those of 0.7.1.
-- The player: 436 tests and `flutter analyze` clean at 0.8.3 (423 at 0.8.2, 414 at 0.8.1, 411 at 0.8.0, 408 at 0.7.0 and 0.7.1). They drive the whole widget with a player that is not mpv
+- At 0.9.0, offline: 461 unit, 45 disk, 56 C API and 218 integration tests. From 0.8.0 to 0.8.3 no native code changes: the figures are those of 0.7.1.
+- The player: 436 tests and `flutter analyze` clean at 0.8.3, the same at 0.9.0 (423 at 0.8.2, 414 at 0.8.1, 411 at 0.8.0, 408 at 0.7.0 and 0.7.1). They drive the whole widget with a player that is not mpv
   (`test/support/fake_video.dart`): that mpv numbers the tracks as they come is known, not tested here.
 - `tsan`: the disk group alone, at `cae6ca7`, with no race. `WrittenPiecesQuotaTest.TheServersStartAgainWhileFilesEnd` shows
   the race of app #686 only there. `slim` and `tsan` were configured with nothing to download (vcpkg's local cache).
 - The new tests of `0019` and `0020` fail without their patch: three times out of three; 20 s with no peer (the wait was 58 s).
 
 **To resume.** Read this section and the issues of the app (`repo:seekserve`); `git submodule update extern/libtorrent` after a pull,
-with the old patches taken away first (`git -C extern/libtorrent checkout -- .`). An app that moves to 0.8.3 pins one commit for
+with the old patches taken away first (`git -C extern/libtorrent checkout -- .`). An app that moves to 0.9.0 pins one commit for
 `flutter_seekserve`, `flutter_seekserve_ui` and the three packages of `external/media_kit`, and builds its library again: the
 new number is in files that count as part of it.
 

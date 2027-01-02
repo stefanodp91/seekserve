@@ -1,11 +1,11 @@
-# Adopting SeekServe 0.8.3
+# Adopting SeekServe 0.9.0
 
 **Start with the engine owner.** A Flutter application can own SeekServe through FFI. An Android app can instead keep a native service that already owns it. Both can show the same Flutter controls. A third option is to keep an existing player and consume the local HTTP URL.
 
 [Coming from 0.6.0](#coming-from-060) · [Build a sample](#1-build-the-reference-app) · [Migrate an app](#2-update-your-app) · [Android service](#3-keep-an-android-service) · [Player](#4-display-the-player) · [Startup](#5-make-playback-fast) · [Verify](#6-verify-the-shipped-build) · [iOS](#7-build-for-ios) · [Troubleshooting](#8-troubleshoot-and-roll-back)
 
 > [!IMPORTANT]
-> Use the official Flutter SDK. No custom Dart SDK or Flutter engine is required. The changes live in C++, the Dart packages and the native playback libraries in this repository. The [v0.8.3](https://github.com/stefanodp91/seekserve/tree/v0.8.3) tag is made in `stefanodp91/seekserve`. While `mapo80/seekserve` does not have it, use `https://github.com/stefanodp91/seekserve.git` wherever this guide names the other address. A package version alone cannot select this fork.
+> Use the official Flutter SDK. No custom Dart SDK or Flutter engine is required. The changes live in C++, the Dart packages and the native playback libraries in this repository. The [v0.9.0](https://github.com/stefanodp91/seekserve/tree/v0.9.0) tag is made in `stefanodp91/seekserve`. While `mapo80/seekserve` does not have it, use `https://github.com/stefanodp91/seekserve.git` wherever this guide names the other address. A package version alone cannot select this fork.
 
 | Your app today | Keep | Replace or add |
 |---|---|---|
@@ -47,7 +47,7 @@ Take the engine, the Dart packages and the media packages from the same commit, 
 
 From 0.7.0 to 0.7.1, one point for who calls the C API: an ID that does not fit in `out_torrent_id` is `SS_ERR_INVALID_ARG` with an empty buffer. Before, it came back cut, with `SS_OK`. Give 65 bytes, enough for any ID.
 
-From 0.7.1 to 0.8.0 nothing to change: the engine is the same, and the player has one option more, off until asked for (`SsVideoPlayer.startsWithoutSubtitles`). Nor from 0.8.0 to 0.8.1: the player alone, one error fewer. Nor from 0.8.1 to 0.8.2: what fails in the audio alone is no longer given to `onError`, and the film goes on mute. Nor from 0.8.2 to 0.8.3: a subtitle file or an audio device that does not open is no longer given to `onError` while there is a video, and a video that loses its output is.
+From 0.7.1 to 0.8.0 nothing to change: the engine is the same, and the player has one option more, off until asked for (`SsVideoPlayer.startsWithoutSubtitles`). Nor from 0.8.0 to 0.8.1: the player alone, one error fewer. Nor from 0.8.1 to 0.8.2: what fails in the audio alone is no longer given to `onError`, and the film goes on mute. Nor from 0.8.2 to 0.8.3: a subtitle file or an audio device that does not open is no longer given to `onError` while there is a video, and a video that loses its output is. Nor from 0.8.3 to 0.9.0: a share for a TV can ask for a subtitle track of the film (`shown_track`) instead of lines, and an engine before 0.9.0 refuses it with `SS_ERR_INVALID_ARG`.
 
 New and off until asked for: `SsVideoPlayer.controlsBuilder` ([your own controls](#your-own-controls)), `startPaused`, `volume`, `subtitleFileNames`, `SsStrings.trackNameBuilder` for the names of the tracks inside the video, and `ss_get_share_activity` for a share whose device may have stopped reading.
 
@@ -56,9 +56,9 @@ New and off until asked for: `SsVideoPlayer.controlsBuilder` ([your own controls
 Use **Bash** and a clean checkout. The reference app uses the same local package layout as the plugin example. Start in the parent directory where you want the source and build outputs to live.
 
 ```bash
-git clone --branch v0.8.3 --recurse-submodules https://github.com/mapo80/seekserve.git
+git clone --branch v0.9.0 --recurse-submodules https://github.com/mapo80/seekserve.git
 cd seekserve
-test "$(git rev-parse HEAD)" = "$(git rev-list -n 1 v0.8.3)"
+test "$(git rev-parse HEAD)" = "$(git rev-list -n 1 v0.9.0)"
 ```
 
 | Build input | Reference environment |
@@ -128,7 +128,7 @@ flutter:
 
 ### A Git revision in CI
 
-Use the [complete Git block and pinning command](benchmarks/consumers.md#git-integration). For a manual install, replace all four `FULL_COMMIT_SHA` placeholders with the full 40-character commit printed by `git -C "$SEEKSERVE" rev-list -n 1 v0.8.3`. Keep the tag for cloning. Pub rejected the tag name as a dependency ref because it resolved the relative media dependency to a commit ID and treated the two refs as different sources. The tag object's own hash also differs from the commit ID.
+Use the [complete Git block and pinning command](benchmarks/consumers.md#git-integration). For a manual install, replace all four `FULL_COMMIT_SHA` placeholders with the full 40-character commit printed by `git -C "$SEEKSERVE" rev-list -n 1 v0.9.0`. Keep the tag for cloning. Pub rejected the tag name as a dependency ref because it resolved the relative media dependency to a commit ID and treated the two refs as different sources. The tag object's own hash also differs from the commit ID.
 
 Run `flutter pub get`, verify the same `resolved-ref` for all five packages and commit the **app's** lockfile. Review any existing dependency on hosted `media_kit` in another plugin. An override can hide a source conflict without making the two playback APIs compatible.
 

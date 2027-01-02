@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 - 2027-01-02
 
 ### Added — A subtitle track of the film for a device that shows only the default one (app #769)
 
