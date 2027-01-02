@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <memory>
@@ -1280,6 +1281,64 @@ TEST_F(WrittenPiecesDroppedAlertsTest, AFilmDeletedMeanwhileIsAddedAgain) {
 
     ASSERT_EQ(again.wait_for(5s), std::future_status::ready);
     EXPECT_TRUE(again.get());
+}
+
+// The answers to what was asked of the resume data, lost (app #701).
+class WrittenPiecesDroppedResumeDataTest : public WrittenPiecesDroppedAlertsTest {
+protected:
+    void configure(SeekServeEngine::Config& config) const override {
+        WrittenPiecesDroppedAlertsTest::configure(config);
+        config.session.resume_save_interval = 1s;
+        config.session.resume_flush_timeout = 20s;  // not to be taken for a slow close
+    }
+
+    // Alerts held while every torrent is saved, and the answers lost.
+    void lose_the_answers(const std::function<void()>& meanwhile = [] {}) {
+        ASSERT_NO_FATAL_FAILURE(hold_alerts());
+        meanwhile();
+        std::this_thread::sleep_for(2500ms);  // two ticks of the engine
+        ASSERT_TRUE(let_alerts_go_and_tell().count(name<lt::save_resume_data_alert>()));
+    }
+
+    void expect_a_quick_close() {
+        auto closed = close();
+        EXPECT_EQ(closed.wait_for(5s), std::future_status::ready);
+        closed.get();
+    }
+
+    // Of each file, whether the resume data in the database want it.
+    std::vector<bool> saved_choice() {
+        lt::error_code ec;
+        const auto row =
+            lt::read_resume_data(OfflineCacheManager(cache_).load_resume_data(id_), ec);
+        std::vector<bool> wanted;
+        for (const auto priority : row.file_priorities) wanted.push_back(priority != lt::dont_download);
+        wanted.resize(2, true);  // libtorrent leaves out the last ones at their default
+        return wanted;
+    }
+};
+
+TEST_F(WrittenPiecesDroppedResumeDataTest, TheEngineDoesNotWaitForThemAsItCloses) {
+    add_and_choose(/*behind=*/1);
+    ASSERT_TRUE(wait_for([&] { return verified(); })) << engine_->get_status_json(id_);
+    ASSERT_NO_FATAL_FAILURE(lose_the_answers());
+    expect_a_quick_close();
+    EXPECT_EQ(saved_pieces(), kFilePieces);
+}
+
+// For libtorrent what it answered is saved, and nothing is new after that. With
+// no piece there no flush asks again.
+TEST_F(WrittenPiecesDroppedResumeDataTest, WhatTheySaidIsSavedAllTheSame) {
+    proxy_.limit_download(kPiece / 2);
+    add();
+    seeder_->remove_torrent(seeder_->find_torrent(ti_->info_hashes().v1));
+    ASSERT_TRUE(engine_->set_wanted_files(id_, 0, -1));
+    ASSERT_TRUE(wait_for([&] { return saved_choice() == std::vector<bool>{true, false}; }));
+    ASSERT_NO_FATAL_FAILURE(
+        lose_the_answers([&] { ASSERT_TRUE(engine_->set_wanted_files(id_, -1, 1)); }));
+    ASSERT_TRUE(saved().empty());
+    expect_a_quick_close();
+    EXPECT_EQ(saved_choice(), (std::vector<bool>{false, true}));
 }
 
 }  // namespace
