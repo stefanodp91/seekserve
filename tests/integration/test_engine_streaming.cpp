@@ -152,7 +152,7 @@ bool is_complete(SeekServeEngine& engine, const std::string& id) {
 // held_hooks.hpp, the first time it gets there.
 class Meanwhile {
 public:
-    enum Place { given, to_renew };
+    enum Place { given, to_renew, to_want, to_end };
 
     Meanwhile(Place place, std::function<void()> then) : place_(place) { at(place) = std::move(then); }
     ~Meanwhile() { at(place_) = nullptr; }
@@ -165,7 +165,7 @@ public:
 
 private:
     static std::function<void()>& at(Place place) {
-        static std::function<void()> places[2];
+        static std::function<void()> places[4];
         return places[place];
     }
     Place place_;
@@ -381,6 +381,46 @@ TEST_F(EngineStreamingRestartTest, AFileBeingChosenWhenTheServersStartIsServed) 
     ASSERT_TRUE(started.valid());
     ASSERT_TRUE(started.get());
     expect_the_file_chosen_meanwhile();
+}
+
+// The file behind the reader's, changed while the reader's start with priority
+// ends, which sets the priorities of the files again (app #702).
+TEST_F(EngineStreamingTest, AFileBehindChosenAsAStartEndsIsTheOneWanted) {
+    fs::create_directories(dir_ / "engine" / "Pack");
+    for (const char* name : {"Pack/a.mkv", "Pack/b.mkv", "Pack/c.mkv"}) write_file(dir_, name, 7);
+    const auto torrent = torrent_of(dir_, "Pack");
+    fs::remove_all(dir_ / "engine" / "Pack");  // nothing there, and nobody to give it
+    config_.scheduler.startup_focus_bytes = 2 * kPiece;
+    config_.scheduler.startup_focus_timeout = std::chrono::seconds(1);
+    std::future<std::string> player;  // ends with the servers
+    SeekServeEngine engine(config_);
+    ASSERT_TRUE(engine.start_server(0));
+    const auto id = engine.add_torrent(torrent);
+    ASSERT_TRUE(id);
+    const auto status = [&] { return json::parse(engine.get_status_json(id.value())); };
+    ASSERT_TRUE(wait_for([&] { return engine.set_wanted_files(id.value(), 0, 1).ok(); }));
+
+    std::promise<void> ending, chosen;
+    auto start_ends = ending.get_future();
+    auto choice_made = chosen.get_future();
+    Meanwhile choosing(Meanwhile::to_want, [&] { start_ends.wait_for(std::chrono::seconds(4)); });
+    Meanwhile end(Meanwhile::to_end, [&] {
+        ending.set_value();
+        choice_made.wait_for(std::chrono::seconds(1));
+    });
+    player = std::async(std::launch::async, [url = engine.get_stream_url(id.value(), 0)] {
+        return http_get(url.value(), "bytes=0-");
+    });
+    ASSERT_TRUE(wait_for([&] { return status().value("startup_focus", false); }));
+    ASSERT_TRUE(engine.set_wanted_files(id.value(), 0, 2));
+    chosen.set_value();
+    ASSERT_TRUE(wait_for([&] { return !status().value("startup_focus", true); }));
+
+    std::vector<int> wanted;
+    const auto last = status();
+    for (const auto& file : last.at("files")) wanted.push_back(file.value("index", -1));
+    EXPECT_EQ(wanted, (std::vector<int>{0, 2}));
+    engine.stop_server();
 }
 
 // JSON that is no object threw on the connection's thread, which ended the
@@ -955,3 +995,5 @@ void seekserve_test_stream_given() { seekserve::Meanwhile::reached(seekserve::Me
 void seekserve_test_stream_to_renew() {
     seekserve::Meanwhile::reached(seekserve::Meanwhile::to_renew);
 }
+void seekserve_test_files_to_want() { seekserve::Meanwhile::reached(seekserve::Meanwhile::to_want); }
+void seekserve_test_start_to_end() { seekserve::Meanwhile::reached(seekserve::Meanwhile::to_end); }

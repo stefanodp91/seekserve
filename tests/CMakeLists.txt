@@ -92,7 +92,9 @@ seekserve_hooked_source(seekserve-core/src/session_manager.cpp
     "logger::info(\"TorrentSessionManager: removed torrent {}\"" "seekserve_test_torrent_removed()")
 seekserve_hooked_source(seekserve-serve/src/engine.cpp
     "update_shares(id, reader, state->source, file_info.value().path)" "seekserve_test_stream_given()"
-    "if (wanted.reader < 0) continue" "seekserve_test_stream_to_renew()")
+    "if (wanted.reader < 0) continue" "seekserve_test_stream_to_renew()"
+    "auto result = choose()" "seekserve_test_files_to_want()"
+    "if (wanted.reader < 0 && wanted.background < 0) return" "seekserve_test_start_to_end()")
 
 add_executable(seekserve-integration-tests
     "${CMAKE_CURRENT_BINARY_DIR}/held_session_manager.cpp"

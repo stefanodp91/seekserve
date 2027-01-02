@@ -25,3 +25,8 @@ void seekserve_test_stream_given();
 // The servers start again: the engine has read which file had a stream, and has
 // not given it a new one yet.
 void seekserve_test_stream_to_renew();
+// A choice of files is about to be given to the catalog.
+void seekserve_test_files_to_want();
+// A start with priority is over: the engine has read which files are wanted, and
+// has not set their priorities again yet.
+void seekserve_test_start_to_end();

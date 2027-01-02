@@ -701,11 +701,13 @@ Result<void> SeekServeEngine::select_file(const TorrentId& id, FileIndex fi) {
         return make_error_code(catalog_.has_metadata(id) ? errc::file_not_found
                                                          : errc::metadata_not_ready);
     }
+    std::lock_guard choice(choice_mu_);
     return want_files(id, fi, -1, /*new_reader=*/true);
 }
 
 Result<void> SeekServeEngine::set_wanted_files(const TorrentId& id, FileIndex reader,
                                                FileIndex background) {
+    std::lock_guard choice(choice_mu_);
     return want_files(id, reader, background, /*new_reader=*/false);
 }
 
@@ -829,13 +831,15 @@ Result<void> SeekServeEngine::want_files(const TorrentId& id, FileIndex reader,
         // The priorities of the files. libtorrent works the pieces' out
         // again from them, which also takes back the low priority it leaves
         // on a piece that lost its deadline. The ends of the next file stay
-        // ahead, until it is the reader's (app BUG-231).
-        std::vector<PieceIndex> ahead;
-        {
+        // ahead, until it is the reader's (app BUG-231). With mu_ held, as the
+        // end of a start with priority sets again the files it reads from the
+        // catalog: it put back the ones of before (app #702).
+        const auto choose = [&] {
             std::lock_guard lock(mu_);
-            ahead = ends_ahead_pieces(id, reader);
-        }
-        auto result = catalog_.set_wanted_files(id, reader, background, handle, ahead);
+            return catalog_.set_wanted_files(id, reader, background, handle,
+                                             ends_ahead_pieces(id, reader));
+        };
+        auto result = choose();
         if (!result) return result;
 
         // What the reader that left asked for and has not come yet goes too
@@ -847,7 +851,7 @@ Result<void> SeekServeEngine::want_files(const TorrentId& id, FileIndex reader,
         // wanted lose, libtorrent asks again.
         if (old_reader >= 0 && !keeps_reader && reader != old_reader &&
             cancel_requests(handle)) {
-            result = catalog_.set_wanted_files(id, reader, background, handle, ahead);
+            result = choose();
             if (!result) return result;
         }
         {
@@ -1548,6 +1552,7 @@ Result<SeekServeEngine::ShareActivity> SeekServeEngine::share_activity(const std
 }
 
 void SeekServeEngine::renew_streams() {
+    std::lock_guard choice(choice_mu_);
     std::vector<TorrentId> ids;
     {
         std::lock_guard lock(mu_);

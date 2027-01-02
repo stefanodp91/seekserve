@@ -217,7 +217,7 @@ private:
 
     // The files `id` wants from now on. With `new_reader` the reader gets a
     // new state and a new stream even if it is the file a player has now,
-    // which is what select_file has always done.
+    // which is what select_file has always done. Called with choice_mu_ held.
     Result<void> want_files(const TorrentId& id, FileIndex reader,
                             FileIndex background, bool new_reader);
 
@@ -442,6 +442,11 @@ private:
     };
     std::unordered_map<TorrentId, EndsAhead> ends_ahead_;
     mutable std::mutex mu_;
+    // One choice of files at a time, from what it reads to the stream it gives,
+    // and none while the servers that start give the streams again: one in
+    // between was undone, or its stream stayed on the server of before (app
+    // #702). Taken after lifecycle_mu_, before shares_mu_ and mu_.
+    std::mutex choice_mu_;
 
     EventCallback event_cb_;
     mutable std::mutex event_mu_;
